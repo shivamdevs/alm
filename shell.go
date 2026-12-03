@@ -331,7 +331,9 @@ function global:__alm_stamp {
 }
 function global:__alm_reload {
   foreach ($n in @($global:__almNames)) {
-    Remove-Item -Path "function:global:$n" -Force -ErrorAction SilentlyContinue
+    for ($i = 0; $i -lt 3 -and (Test-Path -LiteralPath "Function:\$n"); $i++) {
+      Remove-Item -LiteralPath "Function:\$n" -Force -ErrorAction SilentlyContinue
+    }
   }
   $global:__almNames = @()
   if ($global:__almExe) {

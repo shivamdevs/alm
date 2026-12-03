@@ -23,7 +23,16 @@ Check 'overrides built-in alias' ((gc) -eq 'overridden')
 
 alm disable greet | Out-Null
 __alm_reload
-Check 'disable removes function' (-not (Get-Command greet -ErrorAction SilentlyContinue))
+$left = Get-Command greet -ErrorAction SilentlyContinue
+Check 'disable removes function' (-not $left)
+if ($left) {
+  Write-Host "     still defined: $($left.CommandType) names=[$($global:__almNames -join ',')] store:"
+  alm ls -a | ForEach-Object { Write-Host "     $_" }
+  Remove-Item -Path 'function:global:greet' -ErrorAction Continue
+  Write-Host "     after function:global: remove -> $([bool](Get-Command greet -ErrorAction SilentlyContinue))"
+  Remove-Item -LiteralPath 'Function:\greet' -ErrorAction Continue
+  Write-Host "     after Function:\ remove -> $([bool](Get-Command greet -ErrorAction SilentlyContinue))"
+}
 
 alm enable greet | Out-Null
 __alm_reload
