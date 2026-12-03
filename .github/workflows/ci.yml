@@ -49,14 +49,15 @@ jobs:
         if: runner.os != 'Windows'
         run: sh scripts/test-integration.sh
 
+      # Dot-sourced so it runs at global scope, like an interactive session.
       - name: PowerShell 7 integration
         shell: pwsh
-        run: ./scripts/test-integration.ps1
+        run: . ./scripts/test-integration.ps1
 
       - name: Windows PowerShell 5.1 integration
         if: runner.os == 'Windows'
         shell: powershell
-        run: ./scripts/test-integration.ps1
+        run: . ./scripts/test-integration.ps1
 
   goreleaser:
     name: release config

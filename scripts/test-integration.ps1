@@ -1,11 +1,14 @@
 # End-to-end checks of `alm init powershell`. Requires `alm` on PATH.
 # Works on Windows PowerShell 5.1 and PowerShell 7+ (any OS).
+# Dot-source it (`. ./scripts/test-integration.ps1`) so it runs at global
+# scope like an interactive session; built-in AllScope aliases behave
+# differently inside a script's own scope on Windows PowerShell 5.1.
 $ErrorActionPreference = 'Continue'
-$failures = @()
+$global:failures = @()
 function Check([string]$what, [scriptblock]$test) {
   $ok = $false
   try { $ok = [bool](& $test) } catch { Write-Host "     error: $($_.Exception.Message)" }
-  if ($ok) { Write-Host "ok   $what" } else { Write-Host "FAIL $what"; $script:failures += $what }
+  if ($ok) { Write-Host "ok   $what" } else { Write-Host "FAIL $what"; $global:failures += $what }
 }
 
 $env:ALM_FILE = Join-Path ([IO.Path]::GetTempPath()) ("alm-test-{0}.json" -f [guid]::NewGuid())
