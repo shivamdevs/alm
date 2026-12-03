@@ -303,14 +303,21 @@ complete -c alm -n '__fish_seen_subcommand_from import' -l disabled -d 'import a
 complete -c alm -n '__fish_seen_subcommand_from import' -s f -l force -d 'overwrite existing'
 `
 
-const psDefineHelper = `function global:__alm_define([string]$Name, [string]$Body) {
-  if (Get-Command Remove-Alias -ErrorAction SilentlyContinue) {
-    Remove-Alias -Name $Name -Scope Global -Force -ErrorAction SilentlyContinue
-  } elseif (Test-Path -LiteralPath "Alias:\$Name") {
-    Remove-Item -LiteralPath "Alias:\$Name" -Force -ErrorAction SilentlyContinue
-  }
+// psDefineHelper defines one alm alias as a global function. PowerShell
+// resolves aliases before functions, so when a built-in alias (gc, ls, …)
+// has the same name, it is repointed at an alm function and its original
+// target is remembered so __alm_reload can restore it later.
+const psDefineHelper = `if (-not $global:__almShadowed) { $global:__almShadowed = @{} }
+function global:__alm_define([string]$Name, [string]$Body) {
   try {
-    Set-Item -Path "function:global:$Name" -Value ([ScriptBlock]::Create($Body)) -ErrorAction Stop
+    $sb = [ScriptBlock]::Create($Body)
+    Set-Item -Path "function:global:$Name" -Value $sb -ErrorAction Stop
+    $existing = Get-Alias -Name $Name -ErrorAction SilentlyContinue
+    if ($existing) {
+      if (-not $global:__almShadowed.ContainsKey($Name)) { $global:__almShadowed[$Name] = $existing.Definition }
+      Set-Item -Path "function:global:__alm_shadow_$Name" -Value $sb -ErrorAction Stop
+      Set-Alias -Name $Name -Value "__alm_shadow_$Name" -Scope Global -Force -ErrorAction Stop
+    }
     $global:__almNames += $Name
   } catch {
     Write-Warning "alm: cannot define '$Name' in PowerShell: $($_.Exception.Message)"
@@ -331,8 +338,14 @@ function global:__alm_stamp {
 }
 function global:__alm_reload {
   foreach ($n in @($global:__almNames)) {
-    for ($i = 0; $i -lt 3 -and (Test-Path -LiteralPath "Function:\$n"); $i++) {
-      Remove-Item -LiteralPath "Function:\$n" -Force -ErrorAction SilentlyContinue
+    foreach ($f in @($n, "__alm_shadow_$n")) {
+      for ($i = 0; $i -lt 3 -and (Test-Path -LiteralPath "Function:\$f"); $i++) {
+        Remove-Item -LiteralPath "Function:\$f" -Force -ErrorAction SilentlyContinue
+      }
+    }
+    if ($global:__almShadowed -and $global:__almShadowed.ContainsKey($n)) {
+      Set-Alias -Name $n -Value $global:__almShadowed[$n] -Scope Global -Force -ErrorAction SilentlyContinue
+      $global:__almShadowed.Remove($n)
     }
   }
   $global:__almNames = @()
