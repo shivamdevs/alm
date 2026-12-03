@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["Formula/**", "bucket/**", "**.md"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: gofmt
+        if: runner.os != 'Windows'
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+
+      - run: go vet ./...
+      - run: go test ./...
+
+      - name: Build alm onto PATH
+        shell: bash
+        run: |
+          mkdir -p bin
+          go build -o bin/ .
+          echo "$PWD/bin" >> "$GITHUB_PATH"
+
+      - name: Install extra shells (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh fish
+      - name: Install extra shells (macOS)
+        if: runner.os == 'macOS'
+        run: brew install fish
+
+      - name: zsh / bash / fish integration
+        if: runner.os != 'Windows'
+        run: sh scripts/test-integration.sh
+
+      - name: PowerShell 7 integration
+        shell: pwsh
+        run: ./scripts/test-integration.ps1
+
+      - name: Windows PowerShell 5.1 integration
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./scripts/test-integration.ps1
+
+  goreleaser:
+    name: release config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: "~> v2"
+          args: release --snapshot --clean

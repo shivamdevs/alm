@@ -1,0 +1,119 @@
+# alm
+
+**Permanent shell aliases you can list, disable and re-enable, with tab completion.**
+
+[![CI](https://github.com/shivamdevs/alm/actions/workflows/ci.yml/badge.svg)](https://github.com/shivamdevs/alm/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/shivamdevs/alm)](https://github.com/shivamdevs/alm/releases)
+
+```console
+$ alm set brewup 'brew update && brew upgrade'
++ brewup → brew update && brew upgrade
+$ brewup              # works immediately, and in every future shell
+$ alm disable brewup  # stop aliasing, but keep it saved
+$ alm ls -a
+● gs      git status
+○ brewup  brew update && brew upgrade  (disabled)
+```
+
+`alm` stores your aliases in one JSON file instead of a pile of `alias` lines in your rc file. A one-line shell hook loads them and applies every change right away, without `source ~/.zshrc`.
+
+- **Shells:** zsh, bash, fish, PowerShell (Windows PowerShell 5.1 and PowerShell 7+)
+- **OS:** macOS, Linux, Windows, FreeBSD (amd64 and arm64)
+- **One static binary** with no runtime dependencies
+
+## Install
+
+| Platform | Command |
+| --- | --- |
+| macOS / Linux (Homebrew) | `brew tap shivamdevs/alm https://github.com/shivamdevs/alm && brew install alm` |
+| Windows (Scoop) | `scoop bucket add alm https://github.com/shivamdevs/alm; scoop install alm` |
+| macOS / Linux / FreeBSD (script) | `curl -fsSL https://raw.githubusercontent.com/shivamdevs/alm/main/install.sh \| sh` |
+| Windows (script) | `irm https://raw.githubusercontent.com/shivamdevs/alm/main/install.ps1 \| iex` |
+| Debian / Ubuntu | download `alm_*_amd64.deb` from [Releases](https://github.com/shivamdevs/alm/releases), then `sudo apt install ./alm_*.deb` |
+| Fedora / RHEL / Alpine | `.rpm` and `.apk` packages are on [Releases](https://github.com/shivamdevs/alm/releases) |
+| Go | `go install github.com/shivamdevs/alm@latest` |
+
+## Shell setup
+
+Add one line to your shell's startup file, then open a new shell:
+
+| Shell | File | Line |
+| --- | --- | --- |
+| zsh | `~/.zshrc` (after `compinit`) | `eval "$(alm init zsh)"` |
+| bash | `~/.bashrc` | `eval "$(alm init bash)"` |
+| fish | `~/.config/fish/config.fish` | `alm init fish \| source` |
+| PowerShell | `$PROFILE` | `alm init powershell \| Out-String \| Invoke-Expression` |
+
+That line:
+
+1. defines your active aliases,
+2. installs tab completion for `alm` (subcommands, flags, and the right alias names for each command: `alm enable <Tab>` only offers disabled aliases), and
+3. hooks `alm` so that `set` / `disable` / `enable` / `rm` / `rename` / `import` take effect in the current shell immediately.
+
+For packaged installs, completion files are also installed system-wide. You can print them yourself with `alm completion <shell>`.
+
+## Usage
+
+| Command | Short forms | What it does |
+| --- | --- | --- |
+| `alm ls` | `list`, `l` | list active aliases |
+| `alm ls -a` | | list all aliases, including disabled ones |
+| `alm ls -d` | | list disabled aliases only |
+| `alm set <name> <command…>` | `add`, `a`, `s`, `i`, `new` | create or update an alias (`alm set ll='ls -la'` works too) |
+| `alm set -m "note" <name> <command…>` | | attach a note, shown in `ls` |
+| `alm show <name>` | `get`, `which`, `cat` | print the command behind an alias |
+| `alm disable <name…>` | `d`, `off` | deactivate an alias but keep it saved |
+| `alm enable <name…>` | `e`, `on` | re-activate a disabled alias |
+| `alm rm <name…>` | `u`, `remove`, `unset`, `del`, `delete` | delete an alias for good |
+| `alm rename <old> <new>` | `mv` | rename an alias |
+| `alm import [file]` | | import existing definitions: `alias \| alm import` |
+| `alm export <shell\|json>` | | print active aliases as shell code, or everything as JSON |
+| `alm path` | | show where the store lives |
+
+Other flags: `ls --names` and `ls --json` for scripting, and `import --force` / `import --disabled`.
+
+### Moving your existing aliases in
+
+```sh
+alias | alm import            # zsh / bash: everything currently defined
+alm import ~/.aliases         # or a file of `alias x='…'` lines
+```
+
+Then delete the old `alias …` lines from your rc file.
+
+### Notes
+
+- Quote the command once so your shell passes it through as written: `alm set gp 'git push origin "$(git branch --show-current)"'`.
+- Commands run in the shell that uses them. Write PowerShell syntax for aliases you use in PowerShell. In PowerShell, extra arguments are appended to the command just like a POSIX alias, and `alm` aliases take precedence over built-in aliases such as `gc` or `ls`.
+- In zsh, completion for the aliased command keeps working (`gco <Tab>` completes branches when `gco` is `git checkout`). Fish gets this through `alias --wraps`.
+- `alm` warns you when a new alias shadows a program on your `PATH`.
+
+## Where data lives
+
+| | Path |
+| --- | --- |
+| macOS / Linux | `$XDG_CONFIG_HOME/alm/aliases.json`, default `~/.config/alm/aliases.json` |
+| Windows | `%APPDATA%\alm\aliases.json` |
+| Override | `ALM_FILE=/path/to/aliases.json` |
+
+It's plain, sorted JSON, so you can keep it in your dotfiles repo.
+
+## Development
+
+```sh
+go test ./...                       # unit tests
+go build -o bin/ . && PATH="$PWD/bin:$PATH" sh scripts/test-integration.sh   # real zsh/bash/fish
+pwsh scripts/test-integration.ps1   # PowerShell
+```
+
+### Releasing
+
+Go to **Actions → Release → Run workflow** and pick `patch`, `minor` or `major`. Pushing a `v*` tag works too. CI then:
+
+1. builds binaries for every OS and architecture with [GoReleaser](https://goreleaser.com), along with `.deb`, `.rpm` and `.apk` packages and checksums,
+2. publishes a GitHub Release, and
+3. commits the updated Homebrew formula (`Formula/alm.rb`) and Scoop manifest (`bucket/alm.json`) to `main`.
+
+## License
+
+[MIT](LICENSE)

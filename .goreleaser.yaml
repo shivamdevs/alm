@@ -1,0 +1,62 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+project_name: alm
+
+before:
+  hooks:
+    - go mod tidy
+    - sh -c 'mkdir -p completions && for s in bash zsh fish powershell; do go run . completion $s > completions/alm.$s; done'
+
+builds:
+  - env: [CGO_ENABLED=0]
+    goos: [darwin, linux, windows, freebsd]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+
+archives:
+  - name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files: [README.md, LICENSE, completions/*]
+
+checksum:
+  name_template: checksums.txt
+
+nfpms:
+  - package_name: alm
+    file_name_template: "{{ .PackageName }}_{{ .Version }}_{{ .Arch }}"
+    homepage: https://github.com/shivamdevs/alm
+    maintainer: Shivam Dewangan <110464857+shivamdevs@users.noreply.github.com>
+    description: Permanent shell aliases you can list, disable and re-enable, with completions.
+    license: MIT
+    formats: [deb, rpm, apk]
+    contents:
+      - src: completions/alm.bash
+        dst: /usr/share/bash-completion/completions/alm
+      - src: completions/alm.zsh
+        dst: /usr/share/zsh/vendor-completions/_alm
+      - src: completions/alm.fish
+        dst: /usr/share/fish/vendor_completions.d/alm.fish
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude: ["^docs:", "^test:", "^ci:", "^chore\\(release\\):"]
+
+release:
+  footer: |
+    ## Install
+    ```sh
+    # macOS / Linux (Homebrew)
+    brew tap shivamdevs/alm https://github.com/shivamdevs/alm && brew install alm
+    # Windows (Scoop)
+    scoop bucket add alm https://github.com/shivamdevs/alm; scoop install alm
+    # Any Unix, no package manager
+    curl -fsSL https://raw.githubusercontent.com/shivamdevs/alm/main/install.sh | sh
+    # Go toolchain
+    go install github.com/shivamdevs/alm@{{ .Tag }}
+    ```

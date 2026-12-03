@@ -1,0 +1,618 @@
+// Command alm manages permanent shell aliases with completions.
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"runtime/debug"
+	"strings"
+)
+
+// version is set at build time via -ldflags "-X main.version=...".
+var version = "dev"
+
+type command struct {
+	name     string
+	aliases  []string
+	usage    string
+	summary  string
+	mutating bool
+	run      func(args []string) error
+}
+
+var commands []*command
+
+func init() {
+	commands = []*command{
+		{name: "ls", aliases: []string{"list", "l"}, usage: "ls [-a|--all] [-d|--disabled] [--names] [--json]", summary: "list active aliases (-a: all, -d: disabled only)", run: cmdList},
+		{name: "set", aliases: []string{"add", "a", "s", "i", "new"}, usage: "set [-m <note>] <name> <command...>", summary: "create or update an alias (also: set name='command')", mutating: true, run: cmdSet},
+		{name: "show", aliases: []string{"get", "which", "cat"}, usage: "show <name>", summary: "print the command behind an alias", run: cmdShow},
+		{name: "disable", aliases: []string{"d", "off"}, usage: "disable <name...>", summary: "deactivate an alias but keep it saved", mutating: true, run: cmdToggle(false)},
+		{name: "enable", aliases: []string{"e", "on"}, usage: "enable <name...>", summary: "re-activate a disabled alias", mutating: true, run: cmdToggle(true)},
+		{name: "rm", aliases: []string{"u", "remove", "unset", "del", "delete"}, usage: "rm <name...>", summary: "delete an alias permanently", mutating: true, run: cmdRemove},
+		{name: "rename", aliases: []string{"mv"}, usage: "rename <old> <new>", summary: "rename an alias", mutating: true, run: cmdRename},
+		{name: "import", usage: "import [file] [--disabled] [--force]", summary: "import existing aliases (e.g. `alias | alm import`)", mutating: true, run: cmdImport},
+		{name: "init", usage: "init <zsh|bash|fish|powershell>", summary: "print shell integration (add to your shell rc)", run: cmdInit},
+		{name: "export", usage: "export <zsh|bash|fish|powershell|json>", summary: "print active aliases as shell code or JSON", run: cmdExport},
+		{name: "completion", usage: "completion <zsh|bash|fish|powershell>", summary: "print only the completion script", run: cmdCompletion},
+		{name: "path", usage: "path", summary: "print the location of the alias store", run: cmdPath},
+		{name: "help", aliases: []string{"h"}, usage: "help", summary: "show this help", run: func([]string) error { printHelp(os.Stdout); return nil }},
+		{name: "version", usage: "version", summary: "print version", run: func([]string) error { fmt.Println("alm", getVersion()); return nil }},
+	}
+}
+
+func lookup(name string) *command {
+	for _, c := range commands {
+		if c.name == name {
+			return c
+		}
+		for _, a := range c.aliases {
+			if a == name {
+				return c
+			}
+		}
+	}
+	return nil
+}
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, red("alm: ")+err.Error())
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	if len(args) == 0 {
+		printHelp(os.Stdout)
+		return nil
+	}
+	switch args[0] {
+	case "-h", "--help":
+		printHelp(os.Stdout)
+		return nil
+	case "-v", "-V", "--version":
+		fmt.Println("alm", getVersion())
+		return nil
+	case "__complete":
+		return cmdComplete(args[1:])
+	}
+	c := lookup(args[0])
+	if c == nil {
+		return fmt.Errorf("unknown command %q (see `alm --help`)", args[0])
+	}
+	for _, a := range args[1:] {
+		if a == "--" {
+			break
+		}
+		if a == "-h" || a == "--help" {
+			fmt.Printf("usage: alm %s\n\n  %s\n", c.usage, c.summary)
+			if len(c.aliases) > 0 {
+				fmt.Printf("\n  aliases: %s\n", strings.Join(c.aliases, ", "))
+			}
+			return nil
+		}
+	}
+	if err := c.run(args[1:]); err != nil {
+		return err
+	}
+	if c.mutating && os.Getenv("ALM_WRAPPED") == "" {
+		fmt.Fprintln(os.Stderr, dim("hint: shell integration isn't loaded here, so open a new shell to apply this (setup: `alm --help`)"))
+	}
+	return nil
+}
+
+func getVersion() string {
+	if version != "dev" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return bi.Main.Version
+	}
+	return version
+}
+
+func printHelp(w io.Writer) {
+	fmt.Fprintf(w, "%s — permanent shell aliases, with completions\n\n", bold("alm"))
+	fmt.Fprintf(w, "%s\n  alm <command> [args]\n\n%s\n", bold("USAGE"), bold("COMMANDS"))
+	for _, c := range commands {
+		al := ""
+		if len(c.aliases) > 0 {
+			al = dim(" (" + strings.Join(c.aliases, ", ") + ")")
+		}
+		fmt.Fprintf(w, "  %-11s %s%s\n", c.name, c.summary, al)
+	}
+	fmt.Fprintf(w, `
+%s
+  alm set brewup 'brew update && brew upgrade'
+  alm ls -a
+  alm disable brewup     # keep it, but stop aliasing
+  alm enable brewup
+  alm rm brewup
+  alias | alm import     # adopt your existing aliases
+
+%s
+  zsh:  echo 'eval "$(alm init zsh)"'  >> ~/.zshrc
+  bash: echo 'eval "$(alm init bash)"' >> ~/.bashrc
+  fish: echo 'alm init fish | source'  >> ~/.config/fish/config.fish
+  pwsh: Add-Content $PROFILE 'alm init powershell | Out-String | Invoke-Expression'
+
+Aliases are stored in %s (override with $ALM_FILE).
+`, bold("EXAMPLES"), bold("SETUP"), displayStorePath())
+}
+
+func displayStorePath() string {
+	p, err := storePath()
+	if err != nil {
+		return "~/.config/alm/aliases.json"
+	}
+	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(p, home+string(os.PathSeparator)) {
+		return "~" + p[len(home):]
+	}
+	return p
+}
+
+// splitFlags separates leading flags from positional args. Parsing stops at
+// "--" or the first positional argument when stopAtPositional is true.
+func splitFlags(args []string, stopAtPositional bool) (flags map[string]string, pos []string) {
+	flags = map[string]string{}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			pos = append(pos, args[i+1:]...)
+			return
+		}
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			if a == "-m" || a == "--note" || a == "--message" {
+				if i+1 < len(args) {
+					flags["note"] = args[i+1]
+					i++
+				}
+				continue
+			}
+			if k, v, ok := strings.Cut(a, "="); ok {
+				flags[strings.TrimLeft(k, "-")] = v
+				continue
+			}
+			if !strings.HasPrefix(a, "--") && len(a) > 2 { // -ad => -a -d
+				for _, ch := range a[1:] {
+					flags[string(ch)] = "true"
+				}
+				continue
+			}
+			flags[strings.TrimLeft(a, "-")] = "true"
+			continue
+		}
+		pos = append(pos, a)
+		if stopAtPositional {
+			pos = append(pos, args[i+1:]...)
+			return
+		}
+	}
+	return
+}
+
+func has(flags map[string]string, keys ...string) bool {
+	for _, k := range keys {
+		if _, ok := flags[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func cmdList(args []string) error {
+	flags, pos := splitFlags(args, false)
+	if len(pos) > 0 {
+		return fmt.Errorf("ls takes no arguments (got %q)", pos[0])
+	}
+	s, err := loadStore()
+	if err != nil {
+		return err
+	}
+	all := has(flags, "a", "all")
+	var items []Alias
+	switch {
+	case has(flags, "d", "disabled"):
+		items = s.Filter(isDisabled)
+	case all:
+		items = s.Filter(nil)
+	default:
+		items = s.Filter(isEnabled)
+	}
+	if has(flags, "json") {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(items)
+	}
+	if has(flags, "names") {
+		for _, a := range items {
+			fmt.Println(a.Name)
+		}
+		return nil
+	}
+	if len(items) == 0 {
+		if len(s.Aliases) == 0 {
+			fmt.Fprintln(os.Stderr, dim("no aliases yet — try: alm set ll 'ls -la'"))
+		} else {
+			fmt.Fprintln(os.Stderr, dim(fmt.Sprintf("nothing to show (%d saved; use `alm ls -a`)", len(s.Aliases))))
+		}
+		return nil
+	}
+	width := 0
+	for _, a := range items {
+		width = max(width, len(a.Name))
+	}
+	showStatus := all
+	for _, a := range items {
+		line := ""
+		if showStatus {
+			if a.Enabled {
+				line += green("●") + " "
+			} else {
+				line += dim("○") + " "
+			}
+		}
+		name := fmt.Sprintf("%-*s", width, a.Name)
+		cmdText := strings.ReplaceAll(a.Command, "\n", " ⏎ ")
+		if a.Enabled {
+			line += cyan(name) + "  " + cmdText
+		} else {
+			line += dim(name + "  " + cmdText + "  (disabled)")
+		}
+		if a.Description != "" {
+			line += dim("  # " + a.Description)
+		}
+		fmt.Println(line)
+	}
+	if !all {
+		if n := len(s.Filter(isDisabled)); n > 0 {
+			fmt.Fprintln(os.Stderr, dim(fmt.Sprintf("+%d disabled (alm ls -a)", n)))
+		}
+	}
+	return nil
+}
+
+func cmdSet(args []string) error {
+	flags, pos := splitFlags(args, true)
+	note := flags["note"]
+	if len(pos) == 0 {
+		return errors.New("usage: alm set <name> <command...>")
+	}
+	name, cmdText := pos[0], strings.Join(pos[1:], " ")
+	if len(pos) == 1 {
+		n, v, ok := strings.Cut(pos[0], "=")
+		if !ok {
+			return fmt.Errorf("missing command for %q (usage: alm set %s '<command>')", pos[0], pos[0])
+		}
+		name, cmdText = n, v
+	}
+	cmdText = strings.TrimSpace(cmdText)
+	s, err := loadStore()
+	if err != nil {
+		return err
+	}
+	prev := s.Get(name)
+	var prevCmd string
+	if prev != nil {
+		prevCmd = prev.Command
+	}
+	created, err := s.Set(name, cmdText, note)
+	if err != nil {
+		return err
+	}
+	if err := s.Save(); err != nil {
+		return err
+	}
+	if created {
+		fmt.Printf("%s %s → %s\n", green("+"), cyan(name), cmdText)
+		if p, err := exec.LookPath(name); err == nil {
+			fmt.Fprintln(os.Stderr, yellow("note: ")+fmt.Sprintf("%q shadows %s (use `command %s` to reach it)", name, p, name))
+		}
+	} else if prevCmd != cmdText {
+		fmt.Printf("%s %s → %s %s\n", yellow("~"), cyan(name), cmdText, dim("(was: "+prevCmd+")"))
+	} else {
+		fmt.Printf("%s %s → %s %s\n", green("✓"), cyan(name), cmdText, dim("(unchanged)"))
+	}
+	return nil
+}
+
+func cmdShow(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: alm show <name>")
+	}
+	s, err := loadStore()
+	if err != nil {
+		return err
+	}
+	a := s.Get(args[0])
+	if a == nil {
+		return fmt.Errorf("no alias named %q", args[0])
+	}
+	fmt.Println(a.Command)
+	return nil
+}
+
+func cmdToggle(enable bool) func([]string) error {
+	return func(args []string) error {
+		verb := "disable"
+		if enable {
+			verb = "enable"
+		}
+		if len(args) == 0 {
+			return fmt.Errorf("usage: alm %s <name...>", verb)
+		}
+		s, err := loadStore()
+		if err != nil {
+			return err
+		}
+		var missing []string
+		changed := false
+		for _, n := range args {
+			a := s.Get(n)
+			if a == nil {
+				missing = append(missing, n)
+				continue
+			}
+			if a.Enabled == enable {
+				fmt.Printf("%s %s already %sd\n", dim("·"), cyan(n), verb)
+				continue
+			}
+			a.Enabled = enable
+			changed = true
+			if enable {
+				fmt.Printf("%s %s enabled\n", green("●"), cyan(n))
+			} else {
+				fmt.Printf("%s %s disabled\n", dim("○"), cyan(n))
+			}
+		}
+		if changed {
+			if err := s.Save(); err != nil {
+				return err
+			}
+		}
+		return missingErr(missing)
+	}
+}
+
+func cmdRemove(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: alm rm <name...>")
+	}
+	s, err := loadStore()
+	if err != nil {
+		return err
+	}
+	var missing []string
+	changed := false
+	for _, n := range args {
+		a := s.Get(n)
+		if a == nil {
+			missing = append(missing, n)
+			continue
+		}
+		cmdText := a.Command
+		s.Remove(n)
+		changed = true
+		fmt.Printf("%s %s %s\n", red("-"), cyan(n), dim("(was: "+cmdText+")"))
+	}
+	if changed {
+		if err := s.Save(); err != nil {
+			return err
+		}
+	}
+	return missingErr(missing)
+}
+
+func cmdRename(args []string) error {
+	if len(args) != 2 {
+		return errors.New("usage: alm rename <old> <new>")
+	}
+	s, err := loadStore()
+	if err != nil {
+		return err
+	}
+	if err := s.Rename(args[0], args[1]); err != nil {
+		return err
+	}
+	if err := s.Save(); err != nil {
+		return err
+	}
+	fmt.Printf("%s %s → %s\n", yellow("~"), args[0], cyan(args[1]))
+	return nil
+}
+
+func missingErr(missing []string) error {
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("no alias named %s", strings.Join(quoteAll(missing), ", "))
+}
+
+func quoteAll(ss []string) []string {
+	out := make([]string, len(ss))
+	for i, s := range ss {
+		out[i] = fmt.Sprintf("%q", s)
+	}
+	return out
+}
+
+func cmdImport(args []string) error {
+	flags, pos := splitFlags(args, false)
+	var r io.Reader = os.Stdin
+	if len(pos) > 1 {
+		return errors.New("usage: alm import [file] [--disabled] [--force]")
+	}
+	if len(pos) == 1 && pos[0] != "-" {
+		f, err := os.Open(pos[0])
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		r = f
+	} else if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+		return errors.New("nothing to import: pipe aliases in, e.g. `alias | alm import`, or pass a file")
+	}
+	parsed, skipped := parseAliasDefs(r)
+	s, err := loadStore()
+	if err != nil {
+		return err
+	}
+	force := has(flags, "f", "force")
+	disabled := has(flags, "disabled")
+	added, updated, kept := 0, 0, 0
+	for _, p := range parsed {
+		if err := validateName(p.Name); err != nil {
+			skipped = append(skipped, p.Name)
+			continue
+		}
+		existing := s.Get(p.Name)
+		if existing != nil && !force {
+			kept++
+			continue
+		}
+		created, err := s.Set(p.Name, p.Command, "")
+		if err != nil {
+			skipped = append(skipped, p.Name)
+			continue
+		}
+		if disabled {
+			s.Get(p.Name).Enabled = false
+		}
+		if created {
+			added++
+		} else {
+			updated++
+		}
+	}
+	if added+updated > 0 {
+		if err := s.Save(); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("imported %s new, %d updated, %d already present", green(fmt.Sprint(added)), updated, kept)
+	if kept > 0 && !force {
+		fmt.Print(dim(" (use --force to overwrite)"))
+	}
+	fmt.Println()
+	if len(skipped) > 0 {
+		fmt.Fprintln(os.Stderr, dim("skipped: "+strings.Join(skipped, ", ")))
+	}
+	return nil
+}
+
+func cmdPath(args []string) error {
+	p, err := storePath()
+	if err != nil {
+		return err
+	}
+	fmt.Println(p)
+	return nil
+}
+
+func shellArg(args []string, verb string, extra ...string) (string, error) {
+	valid := append([]string{"zsh", "bash", "fish", "powershell"}, extra...)
+	if len(args) != 1 {
+		return "", fmt.Errorf("usage: alm %s <%s>", verb, strings.Join(valid, "|"))
+	}
+	if args[0] == "pwsh" || args[0] == "ps" {
+		return "powershell", nil
+	}
+	for _, v := range valid {
+		if args[0] == v {
+			return v, nil
+		}
+	}
+	return "", fmt.Errorf("unsupported shell %q (want one of: %s)", args[0], strings.Join(valid, ", "))
+}
+
+func cmdInit(args []string) error {
+	sh, err := shellArg(args, "init")
+	if err != nil {
+		return err
+	}
+	fmt.Print(initScript(sh))
+	return nil
+}
+
+func cmdCompletion(args []string) error {
+	sh, err := shellArg(args, "completion")
+	if err != nil {
+		return err
+	}
+	fmt.Print(completionScript(sh))
+	return nil
+}
+
+func cmdExport(args []string) error {
+	sh, err := shellArg(args, "export", "json")
+	if err != nil {
+		return err
+	}
+	s, err := loadStore()
+	if err != nil {
+		return err
+	}
+	if sh == "json" {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(s.Filter(nil))
+	}
+	fmt.Print(renderAliases(sh, s.Filter(isEnabled)))
+	return nil
+}
+
+// cmdComplete is the hidden helper used by completion scripts.
+// usage: alm __complete <commands|all|active|disabled> [zsh|fish|plain]
+func cmdComplete(args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	format := "plain"
+	if len(args) > 1 {
+		format = args[1]
+	}
+	emit := func(name, desc string) {
+		desc = strings.Join(strings.Fields(desc), " ")
+		if r := []rune(desc); len(r) > 70 {
+			desc = string(r[:69]) + "…"
+		}
+		switch format {
+		case "zsh":
+			fmt.Printf("%s:%s\n", strings.ReplaceAll(name, ":", `\:`), desc)
+		case "fish":
+			fmt.Printf("%s\t%s\n", name, desc)
+		default:
+			fmt.Println(name)
+		}
+	}
+	if args[0] == "commands" {
+		for _, c := range commands {
+			emit(c.name, c.summary)
+		}
+		return nil
+	}
+	s, err := loadStore()
+	if err != nil {
+		return nil // never break completion
+	}
+	var f func(Alias) bool
+	switch args[0] {
+	case "active":
+		f = isEnabled
+	case "disabled":
+		f = isDisabled
+	}
+	for _, a := range s.Filter(f) {
+		desc := a.Command
+		if !a.Enabled && args[0] == "all" {
+			desc = "(disabled) " + desc
+		}
+		emit(a.Name, desc)
+	}
+	return nil
+}
