@@ -45,12 +45,15 @@ Check 'completes disabled alias names' {
 }
 
 alm rm greet gc | Out-Null
+$env:ALM_DEBUG = '1'
 __alm_reload
+$env:ALM_DEBUG = $null
 Check 'rm removes function' { -not (Get-Command greet -ErrorAction SilentlyContinue) }
 Check 'rm restores built-in alias' { (Get-Alias gc -ErrorAction SilentlyContinue).Definition -eq 'Get-Content' }
 $g = Get-Alias gc -ErrorAction SilentlyContinue
 if ($g.Definition -ne 'Get-Content') {
   Write-Host "     gc -> '$($g.Definition)' options=$($g.Options) shadowed=[$(@($global:__almShadowed.Keys) -join ',')] names=[$($global:__almNames -join ',')]"
+  Write-Host "     global=$((Get-Alias gc -Scope Global).Definition) scope0=$((Get-Alias gc -Scope 0).Definition)"
   Write-Host "     functions: $(@(Get-ChildItem Function:\ | Where-Object Name -like '*gc*' | ForEach-Object Name) -join ',')"
 }
 

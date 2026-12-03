@@ -350,6 +350,7 @@ function global:__alm_reload {
       $o = $global:__almShadowed[$n]
       try {
         Set-Alias -Name $n -Value $o.Value -Option $o.Option -Scope Global -Force -ErrorAction Stop
+        if ($env:ALM_DEBUG) { Write-Warning ("alm restore {0}: global={1} local={2}" -f $n, (Get-Alias $n -Scope Global).Definition, (Get-Alias $n).Definition) }
         $global:__almShadowed.Remove($n)
       } catch {
         Write-Warning "alm: cannot restore alias '$n': $($_.Exception.Message)"
