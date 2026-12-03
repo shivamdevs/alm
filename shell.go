@@ -314,9 +314,12 @@ function global:__alm_define([string]$Name, [string]$Body) {
     Set-Item -Path "function:global:$Name" -Value $sb -ErrorAction Stop
     $existing = Get-Alias -Name $Name -ErrorAction SilentlyContinue
     if ($existing) {
-      if (-not $global:__almShadowed.ContainsKey($Name)) { $global:__almShadowed[$Name] = $existing.Definition }
+      if (-not $global:__almShadowed.ContainsKey($Name)) {
+        $global:__almShadowed[$Name] = @{ Value = $existing.Definition; Option = $existing.Options }
+      }
       Set-Item -Path "function:global:__alm_shadow_$Name" -Value $sb -ErrorAction Stop
-      Set-Alias -Name $Name -Value "__alm_shadow_$Name" -Scope Global -Force -ErrorAction Stop
+      # Keep the alias's options: Windows PowerShell refuses to drop AllScope.
+      Set-Alias -Name $Name -Value "__alm_shadow_$Name" -Option $existing.Options -Scope Global -Force -ErrorAction Stop
     }
     $global:__almNames += $Name
   } catch {
@@ -344,7 +347,8 @@ function global:__alm_reload {
       }
     }
     if ($global:__almShadowed -and $global:__almShadowed.ContainsKey($n)) {
-      Set-Alias -Name $n -Value $global:__almShadowed[$n] -Scope Global -Force -ErrorAction SilentlyContinue
+      $o = $global:__almShadowed[$n]
+      Set-Alias -Name $n -Value $o.Value -Option $o.Option -Scope Global -Force -ErrorAction SilentlyContinue
       $global:__almShadowed.Remove($n)
     }
   }
