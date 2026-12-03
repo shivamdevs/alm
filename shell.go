@@ -314,7 +314,8 @@ function global:__alm_define([string]$Name, [string]$Body) {
     Set-Item -Path "function:global:$Name" -Value $sb -ErrorAction Stop
     $existing = Get-Alias -Name $Name -ErrorAction SilentlyContinue
     if ($existing) {
-      if (-not $global:__almShadowed.ContainsKey($Name)) {
+      # Remember the original target once per session (never our own shim).
+      if (-not $global:__almShadowed.ContainsKey($Name) -and $existing.Definition -ne "__alm_shadow_$Name") {
         $global:__almShadowed[$Name] = @{ Value = $existing.Definition; Option = $existing.Options }
       }
       Set-Item -Path "function:global:__alm_shadow_$Name" -Value $sb -ErrorAction Stop
@@ -355,7 +356,6 @@ function global:__alm_reload {
         $t = $o.Value -replace "'", "''"
         $fwd = 'if ($MyInvocation.ExpectingInput) { $input | & ''' + $t + ''' @args } else { & ''' + $t + ''' @args }'
         Set-Item -Path "function:global:__alm_shadow_$n" -Value ([ScriptBlock]::Create($fwd))
-        if ((Get-Alias $n -Scope Global).Definition -eq $o.Value) { $global:__almShadowed.Remove($n) }
       } catch {
         Write-Warning "alm: cannot restore alias '$n': $($_.Exception.Message)"
       }
