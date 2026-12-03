@@ -348,8 +348,12 @@ function global:__alm_reload {
     }
     if ($global:__almShadowed -and $global:__almShadowed.ContainsKey($n)) {
       $o = $global:__almShadowed[$n]
-      Set-Alias -Name $n -Value $o.Value -Option $o.Option -Scope Global -Force -ErrorAction SilentlyContinue
-      $global:__almShadowed.Remove($n)
+      try {
+        Set-Alias -Name $n -Value $o.Value -Option $o.Option -Scope Global -Force -ErrorAction Stop
+        $global:__almShadowed.Remove($n)
+      } catch {
+        Write-Warning "alm: cannot restore alias '$n': $($_.Exception.Message)"
+      }
     }
   }
   $global:__almNames = @()
