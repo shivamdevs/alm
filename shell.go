@@ -350,15 +350,12 @@ function global:__alm_reload {
       $o = $global:__almShadowed[$n]
       try {
         Set-Alias -Name $n -Value $o.Value -Option $o.Option -Scope Global -Force -ErrorAction Stop
-        if ((Get-Alias $n -Scope Global).Definition -eq $o.Value) {
-          $global:__almShadowed.Remove($n)
-        } else {
-          # Windows PowerShell 5.1 won't repoint some built-in aliases back;
-          # make the shim forward to the original command instead.
-          $t = $o.Value -replace "'", "''"
-          $fwd = 'if ($MyInvocation.ExpectingInput) { $input | & ''' + $t + ''' @args } else { & ''' + $t + ''' @args }'
-          Set-Item -Path "function:global:__alm_shadow_$n" -Value ([ScriptBlock]::Create($fwd))
-        }
+        # Windows PowerShell 5.1 doesn't reliably repoint built-in aliases in
+        # every scope, so the shim also forwards to the original command.
+        $t = $o.Value -replace "'", "''"
+        $fwd = 'if ($MyInvocation.ExpectingInput) { $input | & ''' + $t + ''' @args } else { & ''' + $t + ''' @args }'
+        Set-Item -Path "function:global:__alm_shadow_$n" -Value ([ScriptBlock]::Create($fwd))
+        if ((Get-Alias $n -Scope Global).Definition -eq $o.Value) { $global:__almShadowed.Remove($n) }
       } catch {
         Write-Warning "alm: cannot restore alias '$n': $($_.Exception.Message)"
       }
