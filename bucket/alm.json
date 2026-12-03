@@ -1,0 +1,26 @@
+{
+  "version": "0.1.0",
+  "description": "Permanent shell aliases you can list, disable and re-enable, with completions",
+  "homepage": "https://github.com/shivamdevs/alm",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/shivamdevs/alm/releases/download/v0.1.0/alm_windows_amd64.zip",
+      "hash": "ef29d408f877a4ec80b2b98e2d2ed3b69ee561cfdf5d9d9313636ad057188825"
+    },
+    "arm64": {
+      "url": "https://github.com/shivamdevs/alm/releases/download/v0.1.0/alm_windows_arm64.zip",
+      "hash": "df20b5f259c8600e4999d08b7c0d6508907b0bd412c844c17561fac759604bec"
+    }
+  },
+  "bin": "alm.exe",
+  "notes": "Add to your PowerShell profile:  alm init powershell | Out-String | Invoke-Expression",
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": { "url": "https://github.com/shivamdevs/alm/releases/download/v$version/alm_windows_amd64.zip" },
+      "arm64": { "url": "https://github.com/shivamdevs/alm/releases/download/v$version/alm_windows_arm64.zip" }
+    },
+    "hash": { "url": "$baseurl/checksums.txt" }
+  }
+}
