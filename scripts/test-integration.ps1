@@ -50,7 +50,7 @@ Check 'rm removes function' { -not (Get-Command greet -ErrorAction SilentlyConti
 $probe = Join-Path ([IO.Path]::GetTempPath()) ("alm-probe-{0}.txt" -f [guid]::NewGuid())
 Set-Content -LiteralPath $probe -Value 'probe'
 Check 'rm restores built-in alias' { (gc $probe) -eq 'probe' }
-Check 'restored alias accepts pipeline input' { ($probe | gc) -eq 'probe' }
+Check 'restored alias accepts pipeline input' { (Get-Item -LiteralPath $probe | gc) -eq 'probe' }
 Remove-Item -LiteralPath $probe -ErrorAction SilentlyContinue
 
 Remove-Item -LiteralPath $env:ALM_FILE -ErrorAction SilentlyContinue
