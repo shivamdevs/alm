@@ -110,6 +110,15 @@ esac
 	}
 }
 
+func TestScriptCwd(t *testing.T) {
+	if got := scriptCwd("#!/bin/sh\n# alm:cwd: home\necho\n"); got != "home" {
+		t.Errorf("cwd = %q", got)
+	}
+	if got := scriptCwd("#!/bin/sh\necho\n"); got != "caller" {
+		t.Errorf("default cwd = %q", got)
+	}
+}
+
 func TestShebang(t *testing.T) {
 	cases := map[string][]string{
 		"#!/bin/bash\n":               {"/bin/bash"},

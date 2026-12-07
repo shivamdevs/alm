@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -229,6 +230,16 @@ func specSummary(s compSpec) string {
 	return strings.Join(parts, ", ") + " — " + src
 }
 
+var cwdRe = regexp.MustCompile(`(?m)^\s*#+\s*alm:cwd\s*:?\s*(\S+)`)
+
+// scriptCwd returns the value of a `# alm:cwd: <home|caller>` directive.
+func scriptCwd(src string) string {
+	if m := cwdRe.FindStringSubmatch(src); m != nil {
+		return m[1]
+	}
+	return "caller"
+}
+
 // addRunAlias gives an existing script alias a second name.
 func addRunAlias(target, name string) error {
 	s, err := loadStore()
@@ -291,6 +302,17 @@ func cmdRun(args []string) error {
 			return fmt.Errorf("creating %s: %w", home, err)
 		}
 		env = append(env, "ALM_SCRIPT_ID="+a.scriptID(), "ALM_SCRIPT_HOME="+home)
+		// `# alm:cwd: home` runs the script inside its own folder, so it can
+		// use ./config files; the caller's directory stays in $ALM_CALLER_PWD.
+		if src, err := os.ReadFile(a.scriptFile()); err == nil && scriptCwd(string(src)) == "home" {
+			if wd, err := os.Getwd(); err == nil {
+				env = append(env, "ALM_CALLER_PWD="+wd)
+			}
+			if err := os.Chdir(home); err != nil {
+				return err
+			}
+			env = append(env, "PWD="+home)
+		}
 	}
 	return execArgv(argv, env)
 }
@@ -482,6 +504,9 @@ func completeScript(args []string) error {
 		return nil
 	}
 	format, name, cur, prior := args[0], args[1], args[2], args[3:]
+	// Windows PowerShell 5.1 drops empty arguments to native programs, so
+	// its completer sends the current word as "cur:<word>".
+	cur = strings.TrimPrefix(cur, "cur:")
 	files := func() { fmt.Println("@files") }
 	s, err := loadStore()
 	if err != nil {

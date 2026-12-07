@@ -540,7 +540,7 @@ const psCompletion = `Register-ArgumentCompleter -Native -CommandName 'alm', 'al
   if ($runArgs -and $exe) {
     $prior = @()
     if ($idx -gt 3) { $prior = @($els[3..($idx - 1)]) }
-    $items = @(& $exe __complete script fish $els[2] $wordToComplete @prior 2>$null | Where-Object { $_ -notlike '@*' } | ForEach-Object {
+    $items = @(& $exe __complete script fish $els[2] "cur:$wordToComplete" @prior 2>$null | Where-Object { $_ -notlike '@*' } | ForEach-Object {
       $p = $_ -split [char]9, 2
       , @($p[0], $(if ($p.Count -gt 1 -and $p[1]) { $p[1] } else { $p[0] }))
     })

@@ -64,6 +64,13 @@ Any script works, with or without a `#!` line. Without one, alm runs it with bas
 | `ALM_SCRIPT_HOME` | the script's own folder, created on first run: `~/.config/alm/<id>/` |
 | `ALM_SCRIPT_ID` | the script's stable id (its first name) |
 | `ALM_ALIAS` | the name it was invoked as |
+| `ALM_CALLER_PWD` | where you ran it from (only with `# alm:cwd: home`) |
+
+Scripts normally run in your current directory, so relative paths you pass, like `deploy ./build`, mean what you expect. To have a script start inside its own folder, so it can read `./config` directly, add this line:
+
+```sh
+# alm:cwd: home
+```
 
 ### Completions
 

@@ -65,6 +65,12 @@ expect "rename keeps the script's folder" "base: 4 CPUs, 10GiB memory, 100GiB di
 expect "rename updates names that point at it" "now:  Running, 4 CPUs, 10GiB memory, 100GiB disk" "$(alm run cpw | head -n 1)"
 alm rename cp2 colima-power >/dev/null
 
+# `# alm:cwd: home` runs a script inside its own folder
+printf '#!/bin/sh\n# alm:cwd: home\necho "$PWD|$ALM_CALLER_PWD"\n' | alm script whereami >/dev/null
+out=$(cd "$tmp" && alm run whereami)
+home=$(cd "$tmp/alm/whereami" && pwd -P)
+expect "alm:cwd home runs in ALM_SCRIPT_HOME" "$home|$(cd "$tmp" && pwd -P)" "$(cd "${out%%|*}" && pwd -P)|$(cd "${out#*|}" && pwd -P)"
+
 # --- completions -----------------------------------------------------------
 c() { alm __complete script plain "$@" | tr '\n' ' ' | sed 's/ $//'; }
 expect "commands" "status default set reset" "$(c colima-power '')"
