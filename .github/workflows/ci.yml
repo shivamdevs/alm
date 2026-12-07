@@ -49,6 +49,10 @@ jobs:
         if: runner.os != 'Windows'
         run: sh scripts/test-integration.sh
 
+      - name: examples
+        if: runner.os != 'Windows'
+        run: sh scripts/test-examples.sh
+
       # Dot-sourced so it runs at global scope, like an interactive session.
       - name: PowerShell 7 integration
         shell: pwsh

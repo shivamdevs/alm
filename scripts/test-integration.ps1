@@ -53,5 +53,23 @@ Check 'rm restores built-in alias' { (gc $probe) -eq 'probe' }
 Check 'restored alias accepts pipeline input' { (Get-Item -LiteralPath $probe | gc) -eq 'probe' }
 Remove-Item -LiteralPath $probe -ErrorAction SilentlyContinue
 
+# Script aliases: saved from a file, run through `alm run`, completed natively.
+$svc = Join-Path ([IO.Path]::GetTempPath()) ("alm-svc-{0}.sh" -f [guid]::NewGuid())
+[IO.File]::WriteAllText($svc, "#!/bin/sh`n# alm:complete: start[Start it] stop`n# alm:complete start: fast slow`necho ""svc:`$*:`$ALM_SCRIPT_ID""`n")
+alm script svc $svc | Out-Null
+__alm_reload
+Check 'alm run runs a script' { (alm run svc start fast) -eq 'svc:start fast:svc' }
+Check 'script alias runs it' { (svc stop) -eq 'svc:stop:svc' }
+Check 'completes script words' {
+  $c = TabExpansion2 -inputScript 'alm run svc st' -cursorColumn 14
+  @($c.CompletionMatches.CompletionText) -contains 'start'
+}
+Check 'completes nested script words' {
+  $c = TabExpansion2 -inputScript 'alm run svc start ' -cursorColumn 18
+  @($c.CompletionMatches.CompletionText) -contains 'fast'
+}
+alm rm svc | Out-Null
+Remove-Item -LiteralPath $svc -ErrorAction SilentlyContinue
+
 Remove-Item -LiteralPath $env:ALM_FILE -ErrorAction SilentlyContinue
 if ($failures.Count) { Write-Host "$($failures.Count) failure(s)"; exit 1 }

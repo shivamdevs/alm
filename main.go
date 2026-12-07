@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 )
@@ -21,7 +22,9 @@ type command struct {
 	usage    string
 	summary  string
 	mutating bool
-	run      func(args []string) error
+	// passthrough commands hand their arguments on untouched (no -h handling).
+	passthrough bool
+	run         func(args []string) error
 }
 
 var commands []*command
@@ -30,7 +33,10 @@ func init() {
 	commands = []*command{
 		{name: "ls", aliases: []string{"list", "l"}, usage: "ls [-a|--all] [-d|--disabled] [--names] [--json]", summary: "list active aliases (-a: all, -d: disabled only)", run: cmdList},
 		{name: "set", aliases: []string{"add", "a", "s", "i", "new"}, usage: "set [-m <note>] <name> <command...>", summary: "create or update an alias (also: set name='command')", mutating: true, run: cmdSet},
-		{name: "show", aliases: []string{"get", "which", "cat"}, usage: "show <name>", summary: "print the command behind an alias", run: cmdShow},
+		{name: "script", aliases: []string{"sh", "sc"}, usage: "script [-a <name>] [--link] [--shell <sh>] [-e] [-m <note>] <name|file> [file]", summary: "save a shell script as an alias (file, pipe, or paste)", mutating: true, run: cmdScript},
+		{name: "run", aliases: []string{"r", "x"}, usage: "run <name> [args...]", summary: "run an alias or script directly", passthrough: true, run: cmdRun},
+		{name: "edit", aliases: []string{"ed"}, usage: "edit <name>", summary: "edit an alias or its script in $EDITOR", mutating: true, run: cmdEdit},
+		{name: "show", aliases: []string{"get", "which", "cat"}, usage: "show [--path|--home] <name>", summary: "print an alias's command or script", run: cmdShow},
 		{name: "disable", aliases: []string{"d", "off"}, usage: "disable <name...>", summary: "deactivate an alias but keep it saved", mutating: true, run: cmdToggle(false)},
 		{name: "enable", aliases: []string{"e", "on"}, usage: "enable <name...>", summary: "re-activate a disabled alias", mutating: true, run: cmdToggle(true)},
 		{name: "rm", aliases: []string{"u", "remove", "unset", "del", "delete"}, usage: "rm <name...>", summary: "delete an alias permanently", mutating: true, run: cmdRemove},
@@ -86,7 +92,7 @@ func run(args []string) error {
 		return fmt.Errorf("unknown command %q (see `alm --help`)", args[0])
 	}
 	for _, a := range args[1:] {
-		if a == "--" {
+		if a == "--" || c.passthrough {
 			break
 		}
 		if a == "-h" || a == "--help" {
@@ -134,6 +140,8 @@ func printHelp(w io.Writer) {
   alm enable brewup
   alm rm brewup
   alias | alm import     # adopt your existing aliases
+  alm script deploy ./deploy.sh   # save a script as an alias (or pipe / paste it)
+  alm run deploy prod    # run any alias or script directly
 
 %s
   zsh:  echo 'eval "$(alm init zsh)"'  >> ~/.zshrc
@@ -159,6 +167,11 @@ func displayStorePath() string {
 // splitFlags separates leading flags from positional args. Parsing stops at
 // "--" or the first positional argument when stopAtPositional is true.
 func splitFlags(args []string, stopAtPositional bool) (flags map[string]string, pos []string) {
+	return splitFlagsWith(args, stopAtPositional, valueFlags)
+}
+
+// splitFlagsWith is splitFlags with a command-specific set of value flags.
+func splitFlagsWith(args []string, stopAtPositional bool, valueFlags map[string]string) (flags map[string]string, pos []string) {
 	flags = map[string]string{}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -167,9 +180,9 @@ func splitFlags(args []string, stopAtPositional bool) (flags map[string]string, 
 			return
 		}
 		if strings.HasPrefix(a, "-") && len(a) > 1 {
-			if a == "-m" || a == "--note" || a == "--message" {
+			if key, ok := valueFlags[a]; ok {
 				if i+1 < len(args) {
-					flags["note"] = args[i+1]
+					flags[key] = args[i+1]
 					i++
 				}
 				continue
@@ -195,6 +208,9 @@ func splitFlags(args []string, stopAtPositional bool) (flags map[string]string, 
 	}
 	return
 }
+
+// valueFlags take the next argument as their value.
+var valueFlags = map[string]string{"-m": "note", "--note": "note", "--message": "note", "--shell": "shell"}
 
 func has(flags map[string]string, keys ...string) bool {
 	for _, k := range keys {
@@ -258,7 +274,7 @@ func cmdList(args []string) error {
 			}
 		}
 		name := fmt.Sprintf("%-*s", width, a.Name)
-		cmdText := strings.ReplaceAll(a.Command, "\n", " ⏎ ")
+		cmdText := strings.ReplaceAll(describeAlias(a), "\n", " ⏎ ")
 		if a.Enabled {
 			line += cyan(name) + "  " + cmdText
 		} else {
@@ -298,8 +314,13 @@ func cmdSet(args []string) error {
 	}
 	prev := s.Get(name)
 	var prevCmd string
+	var oldScript *Alias
 	if prev != nil {
-		prevCmd = prev.Command
+		prevCmd = describeAlias(*prev)
+		if prev.Script != nil {
+			cp := *prev
+			oldScript = &cp
+		}
 	}
 	created, err := s.Set(name, cmdText, note)
 	if err != nil {
@@ -308,6 +329,7 @@ func cmdSet(args []string) error {
 	if err := s.Save(); err != nil {
 		return err
 	}
+	removeScriptCopy(oldScript)
 	if created {
 		fmt.Printf("%s %s → %s\n", green("+"), cyan(name), cmdText)
 		if p, err := exec.LookPath(name); err == nil {
@@ -322,18 +344,35 @@ func cmdSet(args []string) error {
 }
 
 func cmdShow(args []string) error {
-	if len(args) != 1 {
-		return errors.New("usage: alm show <name>")
+	flags, pos := splitFlags(args, false)
+	if len(pos) != 1 {
+		return errors.New("usage: alm show [--path] <name>")
 	}
 	s, err := loadStore()
 	if err != nil {
 		return err
 	}
-	a := s.Get(args[0])
+	a := s.Get(pos[0])
 	if a == nil {
-		return fmt.Errorf("no alias named %q", args[0])
+		return fmt.Errorf("no alias named %q", pos[0])
 	}
-	fmt.Println(a.Command)
+	if a.Script == nil {
+		fmt.Println(a.Command)
+		return nil
+	}
+	if has(flags, "p", "path") {
+		fmt.Println(a.scriptFile())
+		return nil
+	}
+	if has(flags, "home") {
+		fmt.Println(a.scriptHome())
+		return nil
+	}
+	b, err := os.ReadFile(a.scriptFile())
+	if err != nil {
+		return err
+	}
+	os.Stdout.Write(b)
 	return nil
 }
 
@@ -388,6 +427,7 @@ func cmdRemove(args []string) error {
 		return err
 	}
 	var missing []string
+	var removed []*Alias
 	changed := false
 	for _, n := range args {
 		a := s.Get(n)
@@ -395,14 +435,23 @@ func cmdRemove(args []string) error {
 			missing = append(missing, n)
 			continue
 		}
-		cmdText := a.Command
+		cp := *a
+		removed = append(removed, &cp)
 		s.Remove(n)
 		changed = true
-		fmt.Printf("%s %s %s\n", red("-"), cyan(n), dim("(was: "+cmdText+")"))
+		fmt.Printf("%s %s %s\n", red("-"), cyan(n), dim("(was: "+describeAlias(cp)+")"))
 	}
 	if changed {
 		if err := s.Save(); err != nil {
 			return err
+		}
+		for _, a := range removed {
+			removeScriptCopy(a)
+			if a.Script != nil {
+				if _, err := os.Stat(a.scriptHome()); err == nil {
+					fmt.Println(dim("  kept its data in " + tildePath(a.scriptHome())))
+				}
+			}
 		}
 	}
 	return missingErr(missing)
@@ -418,6 +467,23 @@ func cmdRename(args []string) error {
 	}
 	if err := s.Rename(args[0], args[1]); err != nil {
 		return err
+	}
+	a := s.Get(args[1])
+	if a.Script != nil && !a.Script.Linked {
+		oldFile := a.scriptFile()
+		newRel := args[1] + filepath.Ext(a.Script.Path)
+		a.Script.Path = newRel
+		if err := os.Rename(oldFile, a.scriptFile()); err != nil {
+			return fmt.Errorf("moving script: %w", err)
+		}
+	}
+	// Keep `x='alm run <old> …'` aliases pointing at the script.
+	for i := range s.Aliases {
+		f := &s.Aliases[i]
+		if target, preset, ok := f.runTarget(); ok && target == args[0] {
+			f.Command = strings.Join(append([]string{"alm", "run", args[1]}, preset...), " ")
+			fmt.Printf("%s %s → %s\n", yellow("~"), cyan(f.Name), f.Command)
+		}
 	}
 	if err := s.Save(); err != nil {
 		return err
@@ -590,6 +656,9 @@ func cmdComplete(args []string) error {
 			fmt.Println(name)
 		}
 	}
+	if args[0] == "script" {
+		return completeScript(args[1:])
+	}
 	if args[0] == "commands" {
 		for _, c := range commands {
 			emit(c.name, c.summary)
@@ -608,7 +677,7 @@ func cmdComplete(args []string) error {
 		f = isDisabled
 	}
 	for _, a := range s.Filter(f) {
-		desc := a.Command
+		desc := describeAlias(a)
 		if !a.Enabled && args[0] == "all" {
 			desc = "(disabled) " + desc
 		}

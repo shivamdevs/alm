@@ -33,35 +33,56 @@ func renderAliases(shell string, aliases []Alias) string {
 		b.WriteString("$global:__almNames = @()\n")
 		for _, a := range aliases {
 			// Like a POSIX alias, extra arguments are appended to the command text.
-			b.WriteString("__alm_define " + psQuote(a.Name) + " " + psQuote(a.Command+" @args") + "\n")
+			b.WriteString("__alm_define " + psQuote(a.Name) + " " + psQuote(a.shellCommand()+" @args") + "\n")
 		}
 		return b.String()
 	}
-	names := make([]string, 0, len(aliases))
+	var names, scripts []string
 	for _, a := range aliases {
-		switch shell {
-		case "fish":
+		_, _, fwd := a.runTarget()
+		switch {
+		case shell == "fish" && fwd:
+			b.WriteString("function " + fishQuote(a.Name) + "; " + a.Command + " $argv; end\n")
+			b.WriteString("complete -c " + fishQuote(a.Name) + " -f -a '(__alm_script_complete)'\n")
+		case shell == "fish" && a.Script != nil:
+			// A plain function (no --wraps) so only our completions apply.
+			b.WriteString("function " + fishQuote(a.Name) + "; alm run " + fishQuote(a.Name) + " $argv; end\n")
+			b.WriteString("complete -c " + fishQuote(a.Name) + " -f -a '(__alm_script_complete)'\n")
+		case shell == "fish":
 			b.WriteString("alias " + fishQuote(a.Name) + " " + fishQuote(a.Command) + "\n")
 		default:
-			b.WriteString("alias -- " + a.Name + "=" + posixQuote(a.Command) + "\n")
+			b.WriteString("alias -- " + a.Name + "=" + posixQuote(a.shellCommand()) + "\n")
 		}
 		names = append(names, a.Name)
+		if _, _, fwd := a.runTarget(); a.Script != nil || fwd {
+			scripts = append(scripts, a.Name)
+		}
 	}
-	if shell == "fish" {
-		b.WriteString("set -g _alm_names")
-		for _, n := range names {
-			b.WriteString(" " + fishQuote(n))
+	list := func(q func(string) string, items []string) string {
+		out := make([]string, len(items))
+		for i, n := range items {
+			out[i] = q(n)
 		}
-		b.WriteString("\n")
-	} else {
-		b.WriteString("_alm_names=(")
-		for i, n := range names {
-			if i > 0 {
-				b.WriteString(" ")
-			}
-			b.WriteString(posixQuote(n))
+		return strings.Join(out, " ")
+	}
+	switch shell {
+	case "fish":
+		b.WriteString("set -g _alm_names " + list(fishQuote, names) + "\n")
+		b.WriteString("set -g _alm_script_names " + list(fishQuote, scripts) + "\n")
+	case "zsh":
+		b.WriteString("_alm_names=(" + list(posixQuote, names) + ")\n")
+		b.WriteString("_alm_script_names=(" + list(posixQuote, scripts) + ")\n")
+		if len(scripts) > 0 {
+			// Used when complete_aliases is set; otherwise zsh expands the
+			// alias to `alm run <name>` and _alm handles it.
+			b.WriteString("(( $+functions[compdef] && $+functions[_alm_script_alias] )) && compdef _alm_script_alias " + list(posixQuote, scripts) + "\n")
 		}
-		b.WriteString(")\n")
+	case "bash":
+		b.WriteString("_alm_names=(" + list(posixQuote, names) + ")\n")
+		b.WriteString("_alm_script_names=(" + list(posixQuote, scripts) + ")\n")
+		for _, n := range scripts {
+			b.WriteString("complete -F _alm_script_alias -- " + posixQuote(n) + "\n")
+		}
 	}
 	return b.String()
 }
@@ -121,11 +142,14 @@ func completionScript(shell string) string {
 }
 
 const zshInit = `# alm shell integration for zsh — https://github.com/shivamdevs/alm
-typeset -ga _alm_names
+typeset -ga _alm_names _alm_script_names
 _alm_reload() {
   local _n
   for _n in "${_alm_names[@]}"; do unalias -- "$_n" 2>/dev/null; done
-  _alm_names=()
+  if (( $+functions[compdef] )); then
+    for _n in "${_alm_script_names[@]}"; do compdef -d "$_n" 2>/dev/null; done
+  fi
+  _alm_names=() _alm_script_names=()
   eval "$(command alm export zsh)"
 }
 alm() {
@@ -136,10 +160,30 @@ alm() {
   esac
   return $_rc
 }
-_alm_reload
 `
 
-const zshCompletion = `_alm() {
+const zshCompletion = `_alm_script_args() {
+  local name=$1 line files=0 dirs=0 ret=1
+  shift
+  local -a cands eqcands
+  for line in ${(f)"$(command alm __complete script zsh "$name" "$PREFIX" "$@" 2>/dev/null)"}; do
+    case $line in
+      (@files) files=1 ;;
+      (@dirs) dirs=1 ;;
+      (*=|*=:*) eqcands+=("$line") ;;
+      (*) cands+=("$line") ;;
+    esac
+  done
+  (( ${#cands} )) && _describe -t values "$name argument" cands && ret=0
+  (( ${#eqcands} )) && _describe -t options "$name option" eqcands -S '' && ret=0
+  (( files )) && _files && ret=0
+  (( dirs )) && _directories && ret=0
+  return ret
+}
+_alm_script_alias() {
+  _alm_script_args "${words[1]}" "${(@)words[2,CURRENT-1]}"
+}
+_alm() {
   local -a items
   if (( CURRENT == 2 )); then
     items=(${(f)"$(command alm __complete commands zsh 2>/dev/null)"})
@@ -168,6 +212,26 @@ const zshCompletion = `_alm() {
         shift 2 words; (( CURRENT -= 2 ))
         [[ -n $compstate[quote] ]] && compset -q
         _normal
+      fi ;;
+    (@run@)
+      if (( CURRENT == 2 )); then
+        items=(${(f)"$(command alm __complete active zsh 2>/dev/null)"})
+        _describe -t aliases 'alias' items
+      else
+        _alm_script_args "${words[2]}" "${(@)words[3,CURRENT-1]}"
+      fi ;;
+    (@script@)
+      _arguments -s \
+        '(-l --link)'{-l,--link}'[point at the file instead of copying it]' \
+        '--shell[interpreter for scripts without a #! line]:shell:(bash sh zsh dash ksh fish)' \
+        '(-e --edit)'{-e,--edit}'[write the script in your editor]' \
+        '-m[attach a note]:note:' \
+        '1:alias name or script file:_files' \
+        '2:script file:_files' ;;
+    (@edit@)
+      if (( CURRENT == 2 )); then
+        items=(${(f)"$(command alm __complete all zsh 2>/dev/null)"})
+        _describe -t aliases 'alias' items
       fi ;;
     (@disable@)
       items=(${(f)"$(command alm __complete active zsh 2>/dev/null)"})
@@ -205,11 +269,13 @@ elif (( $+functions[compdef] )); then
 fi
 `
 
-const zshCompdef = `if (( $+functions[compdef] )); then
+const zshCompdef = `_alm_reload
+if (( $+functions[compdef] )); then
   compdef _alm alm
 else
+  # compinit runs after us: register completions on the first prompt.
   _alm_compdef_later() {
-    (( $+functions[compdef] )) && compdef _alm alm
+    (( $+functions[compdef] )) && compdef _alm alm && _alm_reload
     add-zsh-hook -d precmd _alm_compdef_later
     unfunction _alm_compdef_later
   }
@@ -219,10 +285,13 @@ fi
 
 const bashInit = `# alm shell integration for bash — https://github.com/shivamdevs/alm
 [ -n "${_alm_names+x}" ] || _alm_names=()
+[ -n "${_alm_script_names+x}" ] || _alm_script_names=()
 _alm_reload() {
   local _n
   for _n in "${_alm_names[@]}"; do unalias -- "$_n" 2>/dev/null; done
+  for _n in "${_alm_script_names[@]}"; do complete -r -- "$_n" 2>/dev/null; done
   _alm_names=()
+  _alm_script_names=()
   eval "$(command alm export bash)"
 }
 alm() {
@@ -236,7 +305,23 @@ alm() {
 _alm_reload
 `
 
-const bashCompletion = `_alm_complete() {
+const bashCompletion = `_alm_script_words() {
+  local name="$1" cur="$2" line
+  shift 2
+  local IFS=$'\n'
+  COMPREPLY=()
+  for line in $(command alm __complete script plain "$name" "$cur" "$@" 2>/dev/null); do
+    case "$line" in
+      @files) COMPREPLY+=( $(compgen -f -- "$cur") ) ;;
+      @dirs) COMPREPLY+=( $(compgen -d -- "$cur") ) ;;
+      *) [[ "$line" == "$cur"* ]] && COMPREPLY+=( "$line" ) ;;
+    esac
+  done
+}
+_alm_script_alias() {
+  _alm_script_words "${COMP_WORDS[0]}" "${COMP_WORDS[COMP_CWORD]}" "${COMP_WORDS[@]:1:COMP_CWORD-1}"
+}
+_alm_complete() {
   local cur="${COMP_WORDS[COMP_CWORD]}" sub="${COMP_WORDS[1]}" words=""
   COMPREPLY=()
   if [ "$COMP_CWORD" -eq 1 ]; then
@@ -252,6 +337,14 @@ const bashCompletion = `_alm_complete() {
         else
           COMPREPLY=( $(compgen -f -- "$cur") ); return
         fi ;;
+      @run@)
+        if [ "$COMP_CWORD" -eq 2 ]; then
+          words="$(command alm __complete active 2>/dev/null)"
+        else
+          _alm_script_words "${COMP_WORDS[2]}" "$cur" "${COMP_WORDS[@]:3:COMP_CWORD-3}"; return
+        fi ;;
+      @script@) COMPREPLY=( $(compgen -f -W "--link --shell --edit -m" -- "$cur") ); return ;;
+      @edit@) [ "$COMP_CWORD" -eq 2 ] && words="$(command alm __complete all 2>/dev/null)" ;;
       @disable@) words="$(command alm __complete active 2>/dev/null)" ;;
       @enable@) words="$(command alm __complete disabled 2>/dev/null)" ;;
       @rm@) words="$(command alm __complete all 2>/dev/null)" ;;
@@ -268,11 +361,16 @@ complete -F _alm_complete alm
 
 const fishInit = `# alm shell integration for fish — https://github.com/shivamdevs/alm
 set -q _alm_names; or set -g _alm_names
+set -q _alm_script_names; or set -g _alm_script_names
 function _alm_reload
   for n in $_alm_names
     functions -e $n 2>/dev/null
   end
+  for n in $_alm_script_names
+    complete -e -c $n
+  end
   set -g _alm_names
+  set -g _alm_script_names
   command alm export fish | source
 end
 function alm
@@ -287,7 +385,36 @@ end
 _alm_reload
 `
 
-const fishCompletion = `complete -c alm -f
+const fishCompletion = `function __alm_script_complete
+  set -l t (commandline -opc)
+  set -l cur (commandline -ct)
+  set -l name
+  if test "$t[1]" = alm
+    set name $t[3]
+    set -e t[1..3]
+  else
+    set name $t[1]
+    set -e t[1]
+  end
+  for line in (command alm __complete script fish $name "$cur" $t)
+    switch $line
+      case @files
+        __fish_complete_path "$cur"
+      case @dirs
+        __fish_complete_directories "$cur"
+      case '*'
+        echo $line
+    end
+  end
+end
+complete -c alm -f
+complete -c alm -n '__fish_seen_subcommand_from @run@; and test (count (commandline -opc)) -eq 2' -a '(command alm __complete active fish)'
+complete -c alm -n '__fish_seen_subcommand_from @run@; and test (count (commandline -opc)) -gt 2' -a '(__alm_script_complete)'
+complete -c alm -n '__fish_seen_subcommand_from @edit@' -a '(command alm __complete all fish)'
+complete -c alm -n '__fish_seen_subcommand_from @script@' -F
+complete -c alm -n '__fish_seen_subcommand_from @script@' -s l -l link -d 'point at the file instead of copying it'
+complete -c alm -n '__fish_seen_subcommand_from @script@' -s e -l edit -d 'write the script in your editor'
+complete -c alm -n '__fish_seen_subcommand_from @script@' -l shell -x -a 'bash sh zsh dash fish' -d 'interpreter without #!'
 complete -c alm -n __fish_use_subcommand -a '(command alm __complete commands fish)'
 complete -c alm -n '__fish_seen_subcommand_from @ls@' -s a -l all -d 'show all aliases'
 complete -c alm -n '__fish_seen_subcommand_from @ls@' -s d -l disabled -d 'show only disabled aliases'
@@ -391,12 +518,15 @@ const psCompletion = `Register-ArgumentCompleter -Native -CommandName 'alm', 'al
   if ($wordToComplete) { $idx = $els.Count - 1 }
   $sub = if ($els.Count -gt 1) { $els[1] } else { '' }
   $kind = $null
+  $runArgs = $false
   $static = @()
   if ($idx -le 1) { $kind = 'commands' }
   else {
     switch -Regex ($sub) {
       '^(@ls@)$' { $static = '-a', '--all', '-d', '--disabled', '--names', '--json' }
       '^(@set@)$' { if ($idx -eq 2) { $kind = 'all' } }
+      '^(@run@)$' { if ($idx -eq 2) { $kind = 'active' } else { $runArgs = $true } }
+      '^(@edit@)$' { if ($idx -eq 2) { $kind = 'all' } }
       '^(@disable@)$' { $kind = 'active' }
       '^(@enable@)$' { $kind = 'disabled' }
       '^(@rm@)$' { $kind = 'all' }
@@ -407,7 +537,14 @@ const psCompletion = `Register-ArgumentCompleter -Native -CommandName 'alm', 'al
     }
   }
   $items = @()
-  if ($kind -and $exe) {
+  if ($runArgs -and $exe) {
+    $prior = @()
+    if ($idx -gt 3) { $prior = @($els[3..($idx - 1)]) }
+    $items = @(& $exe __complete script fish $els[2] $wordToComplete @prior 2>$null | Where-Object { $_ -notlike '@*' } | ForEach-Object {
+      $p = $_ -split [char]9, 2
+      , @($p[0], $(if ($p.Count -gt 1 -and $p[1]) { $p[1] } else { $p[0] }))
+    })
+  } elseif ($kind -and $exe) {
     $items = @(& $exe __complete $kind fish 2>$null | ForEach-Object {
       $p = $_ -split [char]9, 2
       , @($p[0], $(if ($p.Count -gt 1 -and $p[1]) { $p[1] } else { $p[0] }))

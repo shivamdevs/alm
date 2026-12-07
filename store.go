@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -18,8 +19,92 @@ type Alias struct {
 	Command     string    `json:"command"`
 	Enabled     bool      `json:"enabled"`
 	Description string    `json:"description,omitempty"`
+	Script      *Script   `json:"script,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// Script marks an alias that runs a saved shell script via `alm run`.
+type Script struct {
+	// Path is relative to the scripts directory for copies, absolute when Linked.
+	Path   string `json:"path"`
+	Linked bool   `json:"linked,omitempty"`
+	// Shell runs the script when it has no #! line (default: bash, else sh).
+	Shell string `json:"shell,omitempty"`
+	// ID names the script's own folder ($ALM_SCRIPT_HOME). It is fixed when
+	// the script is first saved, so renaming the alias keeps its data.
+	ID string `json:"id,omitempty"`
+}
+
+// scriptID is the stable id of a script alias.
+func (a Alias) scriptID() string {
+	if a.Script != nil && a.Script.ID != "" {
+		return a.Script.ID
+	}
+	return a.Name
+}
+
+// scriptHome is the per-script folder for config and state, exposed to the
+// script as $ALM_SCRIPT_HOME: <alm config dir>/<script id>/.
+func (a Alias) scriptHome() string {
+	p, err := storePath()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(p), a.scriptID())
+}
+
+// newScriptID picks an id that can't collide with alm's own files.
+func newScriptID(name string) string {
+	if name == "scripts" || name == "aliases.json" {
+		return name + "-script"
+	}
+	return name
+}
+
+// shellCommand is the text the shell alias expands to.
+func (a Alias) shellCommand() string {
+	if a.Script != nil {
+		return "alm run " + a.Name
+	}
+	return a.Command
+}
+
+// runTarget reports whether a plain alias is just `alm run <name> [args]`,
+// returning the target alias and preset arguments.
+func (a Alias) runTarget() (string, []string, bool) {
+	if a.Script != nil || strings.ContainsAny(a.Command, "'\"\\$;&|<>()`") {
+		return "", nil, false
+	}
+	f := strings.Fields(a.Command)
+	if len(f) < 3 || f[0] != "alm" || f[1] != "run" || f[2] == a.Name {
+		return "", nil, false
+	}
+	return f[2], f[3:], true
+}
+
+// scriptFile returns the absolute path of an alias's script.
+func (a Alias) scriptFile() string {
+	if a.Script == nil {
+		return ""
+	}
+	if a.Script.Linked || filepath.IsAbs(a.Script.Path) {
+		return a.Script.Path
+	}
+	dir, err := scriptsDir()
+	if err != nil {
+		return a.Script.Path
+	}
+	return filepath.Join(dir, filepath.FromSlash(a.Script.Path))
+}
+
+// scriptsDir is where copied scripts live, next to the alias store.
+func scriptsDir() (string, error) {
+	p, err := storePath()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(p), "scripts"), nil
 }
 
 // Store is the on-disk database of aliases.
@@ -150,6 +235,7 @@ func (s *Store) Set(name, command, desc string) (created bool, err error) {
 	now := time.Now().UTC().Truncate(time.Second)
 	if a := s.Get(name); a != nil {
 		a.Command = command
+		a.Script = nil
 		a.Enabled = true
 		if desc != "" {
 			a.Description = desc
@@ -159,6 +245,35 @@ func (s *Store) Set(name, command, desc string) (created bool, err error) {
 	}
 	s.Aliases = append(s.Aliases, Alias{
 		Name: name, Command: command, Enabled: true, Description: desc,
+		CreatedAt: now, UpdatedAt: now,
+	})
+	return true, nil
+}
+
+// SetScript creates or updates a script-backed alias and enables it.
+func (s *Store) SetScript(name string, sc Script, desc string) (created bool, err error) {
+	if err := validateName(name); err != nil {
+		return false, err
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if a := s.Get(name); a != nil {
+		if sc.ID == "" && a.Script != nil {
+			sc.ID = a.scriptID()
+		}
+		if sc.ID == "" {
+			sc.ID = newScriptID(name)
+		}
+		a.Script, a.Command, a.Enabled, a.UpdatedAt = &sc, "", true, now
+		if desc != "" {
+			a.Description = desc
+		}
+		return false, nil
+	}
+	if sc.ID == "" {
+		sc.ID = newScriptID(name)
+	}
+	s.Aliases = append(s.Aliases, Alias{
+		Name: name, Script: &sc, Enabled: true, Description: desc,
 		CreatedAt: now, UpdatedAt: now,
 	})
 	return true, nil

@@ -15,6 +15,8 @@ $ alm ls -a
 ○ brewup  brew update && brew upgrade  (disabled)
 ```
 
+It can also save **whole shell scripts** as aliases. You can run them from anywhere, and they get tab completion for their own subcommands and flags. See [Scripts](#scripts).
+
 `alm` stores your aliases in one JSON file instead of a pile of `alias` lines in your rc file. A one-line shell hook loads them and applies every change right away, without `source ~/.zshrc`.
 
 - **Shells:** zsh, bash, fish, PowerShell (Windows PowerShell 5.1 and PowerShell 7+)
@@ -66,6 +68,9 @@ For packaged installs, completion files are also installed system-wide. You can 
 | `alm enable <name…>` | `e`, `on` | re-activate a disabled alias |
 | `alm rm <name…>` | `u`, `remove`, `unset`, `del`, `delete` | delete an alias for good |
 | `alm rename <old> <new>` | `mv` | rename an alias |
+| `alm script <name> [file]` | `sh`, `sc` | save a shell script as an alias (from a file, a pipe, or pasted in) |
+| `alm run <name> [args…]` | `r`, `x` | run an alias or script directly |
+| `alm edit <name>` | `ed` | edit an alias, or its script, in `$EDITOR` |
 | `alm import [file]` | | import existing definitions: `alias \| alm import` |
 | `alm export <shell\|json>` | | print active aliases as shell code, or everything as JSON |
 | `alm path` | | show where the store lives |
@@ -88,12 +93,34 @@ Then delete the old `alias …` lines from your rc file.
 - In zsh, completion for the aliased command keeps working (`gco <Tab>` completes branches when `gco` is `git checkout`). Fish gets this through `alias --wraps`.
 - `alm` warns you when a new alias shadows a program on your `PATH`.
 
+## Scripts
+
+Save a script once, then call it by name in any shell:
+
+```sh
+alm script deploy ./deploy.sh            # copy a file (name inferred if omitted: alm script ./deploy.sh)
+alm script deploy --link ./deploy.sh     # or point at it, so edits apply immediately
+pbpaste | alm script deploy              # from a pipe or redirect: alm script deploy < deploy.sh
+alm script deploy                        # paste it in, finish with Ctrl-D (or -e to open $EDITOR)
+alm sh ./colima.sh --as colima-power     # pick the alias name with -a/--as
+alm sh colima-power -a cpw               # give an existing script a second name
+
+deploy prod --dry-run                    # the alias runs it…
+alm run deploy prod --dry-run            # …and so does alm run
+```
+
+Scripts complete their own arguments in zsh, bash, fish and PowerShell (PowerShell through `alm run`). Declare completions with `# alm:complete` comments, or let alm infer them from `case "$1" in` blocks and `getopts`. Each script also gets its own config folder, `$ALM_SCRIPT_HOME` (`~/.config/alm/<id>/`).
+
+See [examples/](examples/) for a full walkthrough (resizing the Colima VM) and the completion syntax.
+
 ## Where data lives
 
 | | Path |
 | --- | --- |
 | macOS / Linux | `$XDG_CONFIG_HOME/alm/aliases.json`, default `~/.config/alm/aliases.json` |
 | Windows | `%APPDATA%\alm\aliases.json` |
+| Saved scripts | `scripts/` next to the store |
+| Script data | `<id>/` next to the store, passed to the script as `$ALM_SCRIPT_HOME` |
 | Override | `ALM_FILE=/path/to/aliases.json` |
 
 It's plain, sorted JSON, so you can keep it in your dotfiles repo.

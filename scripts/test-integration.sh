@@ -11,6 +11,7 @@ ran=0
 
 check() { # shell name, script
   ran=$((ran + 1))
+  rm -rf "$tmp/scripts"
   : > "$ALM_FILE"
   if out=$("$1" -c "$2" 2>&1) && [ "$(printf '%s' "$out" | tail -n 1)" = "PASS" ]; then
     echo "ok   $1"
@@ -20,38 +21,75 @@ check() { # shell name, script
   fi
 }
 
+# A script alias with declared completions, shared by every shell.
+svc='#!/bin/sh
+# alm:complete: start[Start it] stop
+# alm:complete start: fast slow
+echo "svc:$*"'
+printf '%s\n' "$svc" > "$tmp/svc.sh"
+
+# Shared by zsh and bash. SPECIFIC is replaced with shell-specific checks.
 posix='
+  fail() { echo "$1"; exit 1; }
   eval "$(alm init SHELL)"
   alm set greet "echo hello" >/dev/null
-  [ "$(alias greet)" ] || { echo "alias not defined after set"; exit 1; }
+  [ "$(alias greet)" ] || fail "alias not defined after set"
   alm disable greet >/dev/null
-  alias greet >/dev/null 2>&1 && { echo "alias still defined after disable"; exit 1; }
+  alias greet >/dev/null 2>&1 && fail "alias still defined after disable"
   alm enable greet >/dev/null
-  alias greet >/dev/null 2>&1 || { echo "alias missing after enable"; exit 1; }
+  alias greet >/dev/null 2>&1 || fail "alias missing after enable"
   alm del greet >/dev/null
-  alias greet >/dev/null 2>&1 && { echo "alias still defined after rm"; exit 1; }
-  EXTRA
+  alias greet >/dev/null 2>&1 && fail "alias still defined after rm"
+
+  alm script svc < "TMP/svc.sh" >/dev/null || fail "script not saved"
+  [ "$(eval svc start fast)" = "svc:start fast" ] || fail "script alias did not run"
+  [ "$(alm run svc stop)" = "svc:stop" ] || fail "alm run did not run the script"
+  [ "$(alm __complete script plain svc "" start | tr "\n" " ")" = "fast slow " ] || fail "engine: wrong candidates"
+  SPECIFIC
+  alm rm svc >/dev/null
+  alias svc >/dev/null 2>&1 && fail "script alias still defined after rm"
   echo PASS'
 
+zsh_checks='[ "${_comps[alm]}" = _alm ] || fail "alm completion not registered"
+  [ "${_comps[svc]}" = _alm_script_alias ] || fail "script completion not registered"'
+bash_checks='complete -p alm >/dev/null || fail "alm completion not registered"
+  complete -p svc | grep -q _alm_script_alias || fail "script completion not registered"
+  COMP_WORDS=(svc st); COMP_CWORD=1; _alm_script_alias
+  [ "${COMPREPLY[*]}" = "start stop" ] || fail "bash: got [${COMPREPLY[*]}]"
+  COMP_WORDS=(alm run svc start ""); COMP_CWORD=4; _alm_complete
+  [ "${COMPREPLY[*]}" = "fast slow" ] || fail "bash run: got [${COMPREPLY[*]}]"'
+
+render() { # shell, checks
+  printf '%s' "$posix" | sed -e "s|SHELL|$1|" -e "s|TMP|$tmp|" | REPL="$2" awk '{ if ($0 ~ /SPECIFIC/) print ENVIRON["REPL"]; else print }'
+}
+
 if command -v zsh >/dev/null; then
-  check zsh "autoload -Uz compinit && compinit -u -d $tmp/zcd; $(echo "$posix" | sed -e s/SHELL/zsh/ \
-    -e 's/EXTRA/[ "${_comps[alm]}" = _alm ] || { echo "completion not registered"; exit 1; }/')"
+  check zsh "autoload -Uz compinit && compinit -u -d $tmp/zcd
+$(render zsh "$zsh_checks")"
 fi
 if command -v bash >/dev/null; then
-  check bash "shopt -s expand_aliases; $(echo "$posix" | sed -e s/SHELL/bash/ \
-    -e 's/EXTRA/complete -p alm >\/dev\/null || { echo "completion not registered"; exit 1; }/')"
+  check bash "shopt -s expand_aliases
+$(render bash "$bash_checks")"
 fi
 if command -v fish >/dev/null; then
-  check fish '
+  check fish "
+    function fail; echo \$argv; exit 1; end
     alm init fish | source
-    alm set greet "echo hello" >/dev/null
-    test (greet) = hello; or begin; echo "greet did not run"; exit 1; end
+    alm set greet 'echo hello' >/dev/null
+    test (greet) = hello; or fail 'greet did not run'
     alm disable greet >/dev/null
-    functions -q greet; and begin; echo "still defined after disable"; exit 1; end
+    functions -q greet; and fail 'still defined after disable'
     alm enable greet >/dev/null
-    functions -q greet; or begin; echo "missing after enable"; exit 1; end
-    complete -C "alm en" | string match -q "enable*"; or begin; echo "no completion"; exit 1; end
-    echo PASS'
+    functions -q greet; or fail 'missing after enable'
+    complete -C 'alm en' | string match -q 'enable*'; or fail 'no completion'
+    alm script svc < $tmp/svc.sh >/dev/null; or fail 'script not saved'
+    test (svc start fast) = 'svc:start fast'; or fail 'script function did not run'
+    complete -C 'svc st' | string match -q 'start*'; or fail 'no script completion'
+    complete -C 'svc start ' | string match -q 'fast*'; or fail 'no nested script completion'
+    complete -C 'alm run svc st' | string match -q 'start*'; or fail 'no alm run completion'
+    alm rm svc >/dev/null
+    functions -q svc; and fail 'svc still defined after rm'
+    echo PASS"
 fi
 
 [ "$ran" -gt 0 ] || { echo "no shells found"; exit 1; }

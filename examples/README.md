@@ -1,0 +1,95 @@
+# Examples
+
+Each example is a plain shell script you can save as an alias with `alm script`. Each one comes with its own tab completions.
+
+| Example | What it does |
+| --- | --- |
+| [`colima/colima.sh`](colima/colima.sh) | Resize the [Colima](https://github.com/abiosoft/colima) VM's CPUs, memory and disk, with a saved base config you can reset to |
+
+## Colima: resize the VM, then reset it
+
+Save the script under whatever name you like. Here it's `colima-power`, which avoids shadowing the real `colima` command:
+
+```sh
+alm script examples/colima/colima.sh --as colima-power
+# + colima-power → script ~/.config/alm/scripts/colima-power.sh (150 lines)
+#   completions: 25 words, 9 flags, 2 nested — from # alm:complete lines
+```
+
+Then use it like any other command:
+
+```sh
+colima-power default -m=10 -d=100 -v=4   # save the base config: 10 GiB memory, 100 GiB disk, 4 CPUs
+colima-power set -m=5                    # resize now (restarts the VM); the base config is unchanged
+colima-power reset                       # back to the base config
+colima-power                             # show current resources vs the base config
+colima-power set -m=16 --dry-run         # print the colima commands instead of running them
+```
+
+`alm run colima-power …` does exactly the same thing, so you can use it from scripts or without the shell hook.
+
+Tab completion works on the alias itself and through `alm run`:
+
+```text
+colima-power <Tab>         status  default  set  reset
+colima-power set -<Tab>    -m=  -d=  -v=  --profile=  --dry-run  --help
+colima-power set -m=<Tab>  -m=2  -m=4  -m=6  -m=8  -m=10 …
+colima-power --profile=<Tab>   (your Colima profiles, read live from `colima list`)
+```
+
+To give the script a second name, use `alm sh colima-power -a cpw`. Both names run the same script, share its completions and share its config folder.
+
+### Where the base config lives
+
+alm gives every script its own folder and passes its path to the script as `$ALM_SCRIPT_HOME`:
+
+```text
+~/.config/alm/colima-power/default.conf
+```
+
+The script stores its config there:
+
+```sh
+CONF_DIR="${ALM_SCRIPT_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/colima-power}"
+```
+
+The folder keeps its name when you rename the alias. It also stays when you remove the alias. `alm show --home colima-power` prints the path.
+
+## Writing your own
+
+Any script works, with or without a `#!` line. Without one, alm runs it with bash (or sh). alm passes these variables to the script:
+
+| Variable | Value |
+| --- | --- |
+| `ALM_SCRIPT_HOME` | the script's own folder, created on first run: `~/.config/alm/<id>/` |
+| `ALM_SCRIPT_ID` | the script's stable id (its first name) |
+| `ALM_ALIAS` | the name it was invoked as |
+
+### Completions
+
+Declare completions with `# alm:complete` comments anywhere in the script:
+
+```sh
+# alm:complete: start[Start the server] stop logs --verbose   # first argument
+# alm:complete start: --port= --detach                        # after `start`
+# alm:complete --port: 3000 8080                              # values for --port / --port=
+# alm:complete logs: @cmd docker ps --format '{{.Names}}'     # generated live
+# alm:complete deploy *: @files                               # any argument after `deploy`
+```
+
+- Before the colon is the context. Leave it empty for the first argument, use a subcommand path (`*` matches any word), or a flag to complete that flag's values.
+- After the colon come the candidates. Each is a word with an optional `[description]`, or one of:
+  - `@files`: complete file names
+  - `@dirs`: complete directories
+  - `@cmd <command>`: run the command and use each output line as a candidate (`word<TAB>description` adds a description)
+- A flag ending in `=` (like `-m=`) completes without a trailing space, so its value can follow straight away.
+
+With no `# alm:complete` lines, alm reads the script itself:
+- `case "$1" in` blocks become subcommands, and a trailing `# comment` becomes the description.
+- A `case` nested inside one of those blocks becomes that subcommand's own subcommands.
+- Option loops and `getopts` become flags.
+- Anything else completes file names.
+
+`alm script` prints what it found when you save.
+
+Edit a saved script with `alm edit <name>`. To keep a script in a repo and have edits apply immediately, save it with `--link` instead of copying it.

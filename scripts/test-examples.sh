@@ -1,0 +1,89 @@
+#!/bin/sh
+# Runs the examples/ scripts through alm against stand-in tools, so the
+# documented flows keep working. Requires `alm` on PATH, plus bash and zsh.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export ALM_FILE="$tmp/alm/aliases.json" XDG_CONFIG_HOME="$tmp/config" ALM_WRAPPED=1
+fail=0
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1"; [ $# -lt 2 ] || printf '%s\n' "$2" | sed 's/^/     /'; fail=1; }
+expect() { # name, want, got
+  if [ "$3" = "$2" ]; then ok "$1"; else bad "$1" "want: $2
+got:  $3"; fi
+}
+
+# --- stand-in colima: keeps VM state in a file and logs start/stop ---------
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/colima" <<'EOF'
+#!/bin/sh
+state="$FAKE_COLIMA/state"; [ -f "$state" ] || echo "Running 2 4 60" > "$state"
+read -r st cpu mem disk < "$state"
+case "$1" in
+  list)
+    echo "PROFILE    STATUS     ARCH       CPUS    MEMORY    DISK      RUNTIME    ADDRESS"
+    echo "default    $st    aarch64    $cpu       ${mem}GiB      ${disk}GiB     docker"
+    echo "work       Stopped    aarch64    2       2GiB      60GiB     docker" ;;
+  stop) echo "Stopped $cpu $mem $disk" > "$state"; echo "stop" >> "$FAKE_COLIMA/log" ;;
+  start)
+    shift
+    while [ $# -gt 0 ]; do
+      case "$1" in --cpu) cpu=$2;; --memory) mem=$2;; --disk) disk=$2;; esac; shift
+    done
+    echo "Running $cpu $mem $disk" > "$state"; echo "start $cpu $mem $disk" >> "$FAKE_COLIMA/log" ;;
+esac
+EOF
+chmod +x "$tmp/bin/colima"
+export PATH="$tmp/bin:$PATH" FAKE_COLIMA="$tmp"
+
+# --- the documented flow -------------------------------------------------------
+alm script "$root/examples/colima/colima.sh" --as colima-power >/dev/null
+expect "saved as colima-power" "alm run colima-power" "$(alm ls --json | grep -c '"name": "colima-power"' | sed 's/1/alm run colima-power/')"
+
+alm run colima-power default -m=10 -d=100 -v=4 >/dev/null
+expect "default saves the base in ALM_SCRIPT_HOME" "BASE_CPU=4 BASE_MEM=10 BASE_DISK=100" "$(tr '\n' ' ' < "$tmp/alm/colima-power/default.conf" | sed 's/ $//')"
+expect "show --home" "$tmp/alm/colima-power" "$(alm show --home colima-power)"
+[ ! -f "$tmp/log" ] && ok "default does not restart the VM" || bad "default restarted the VM"
+
+alm run colima-power set -m=5 >/dev/null
+expect "set resizes now" "stop|start 2 5 60|" "$(tr '\n' '|' < "$tmp/log")"
+
+alm run colima-power reset >/dev/null
+expect "reset applies the base" "start 4 10 100" "$(tail -n 1 "$tmp/log")"
+expect "status shows now and base" "now:  Running, 4 CPUs, 10GiB memory, 100GiB disk" "$(alm run colima-power | head -n 1)"
+
+alm run colima-power set -d=50 >/dev/null 2>&1
+expect "disk never shrinks" "start 4 10 100" "$(tail -n 1 "$tmp/log")"
+
+# a second name for the same script, as in `alm sh colima -a colima-power`
+alm sh colima-power -a cpw >/dev/null
+expect "second name runs the script" "now:  Running, 4 CPUs, 10GiB memory, 100GiB disk" "$(alm run cpw status | head -n 1)"
+alm rename colima-power cp2 >/dev/null
+expect "rename keeps the script's folder" "base: 4 CPUs, 10GiB memory, 100GiB disk  ($tmp/alm/colima-power/default.conf)" "$(alm run cp2 | tail -n 1)"
+expect "rename updates names that point at it" "now:  Running, 4 CPUs, 10GiB memory, 100GiB disk" "$(alm run cpw | head -n 1)"
+alm rename cp2 colima-power >/dev/null
+
+# --- completions -----------------------------------------------------------
+c() { alm __complete script plain "$@" | tr '\n' ' ' | sed 's/ $//'; }
+expect "commands" "status default set reset" "$(c colima-power '')"
+expect "global flags" "--profile= --dry-run --help" "$(c colima-power --)"
+expect "set flags" "-m= -d= -v= --profile= --dry-run --help" "$(c colima-power - set)"
+expect "-m= values" "-m=2 -m=4 -m=6 -m=8 -m=10 -m=12 -m=16 -m=24 -m=32" "$(c colima-power -m= set)"
+expect "-v value (spaced)" "1 2 4 6 8 10 12" "$(c colima-power '' set -v)"
+expect "--profile= from colima list" "--profile=default --profile=work" "$(c colima-power --profile=)"
+expect "second name completes too" "status default set reset" "$(c cpw '')"
+
+# zsh: the alias itself completes, through alias expansion
+if command -v zsh >/dev/null; then
+  out=$(zsh -f -c "
+    autoload -Uz compinit && compinit -u -d $tmp/zcd
+    eval \"\$(alm init zsh)\"
+    print -r -- \"\${_comps[colima-power]:-unset} \${_comps[cpw]:-unset}\"
+    alias colima-power")
+  expect "zsh registers both names" "_alm_script_alias _alm_script_alias
+colima-power='alm run colima-power'" "$out"
+fi
+
+exit $fail

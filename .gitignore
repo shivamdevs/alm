@@ -2,3 +2,5 @@
 /completions/
 /bin/
 *.test
+/alm
+/alm.exe
