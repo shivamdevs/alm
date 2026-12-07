@@ -92,4 +92,21 @@ if command -v zsh >/dev/null; then
 colima-power='alm run colima-power'" "$out"
 fi
 
+# --- dbstudio: completions and argument handling (stand-in docker) --------
+cat > "$tmp/bin/docker" <<'EOF'
+#!/bin/sh
+case "$1 $2" in
+  "ps --format"*) printf 'shop-db-1\tpostgres:17\ndbstudio-gateway\tghcr.io/drizzle-team/gateway\n' ;;
+  "network ls"*) printf 'bridge\tnetwork\nshop_default\tnetwork\ndbstudio\tnetwork\n' ;;
+esac
+EOF
+chmod +x "$tmp/bin/docker"
+alm script "$root/examples/dbstudio/dbstudio.sh" >/dev/null
+expect "dbstudio commands" "up down join leave auto dbs status logs open" "$(c dbstudio '')"
+expect "join offers containers and networks" "shop-db-1 shop_default" "$(c dbstudio '' join)"
+expect "join flags" "--all --host= --help" "$(c dbstudio - join)"
+expect "auto values" "on off" "$(c dbstudio '' auto)"
+expect "dbstudio --help" "dbstudio — Drizzle Gateway (multi-database Drizzle Studio) at http://db.localhost" "$(alm run dbstudio --help | head -n 1)"
+expect "join needs a name" "dbstudio: usage: dbstudio join <container|network…> | --all" "$(alm run dbstudio join 2>&1)"
+
 exit $fail

@@ -5,6 +5,7 @@ Each example is a plain shell script you can save as an alias with `alm script`.
 | Example | What it does |
 | --- | --- |
 | [`colima/colima.sh`](colima/colima.sh) | Resize the [Colima](https://github.com/abiosoft/colima) VM's CPUs, memory and disk, with a saved base config you can reset to |
+| [`dbstudio/dbstudio.sh`](dbstudio/dbstudio.sh) | Run [Drizzle Gateway](https://orm.drizzle.team/drizzle-studio/overview) at `http://db.localhost` and add every Postgres/MySQL database in your Docker containers to it automatically |
 
 ## Colima: resize the VM, then reset it
 
@@ -54,6 +55,41 @@ CONF_DIR="${ALM_SCRIPT_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/colima-power}"
 ```
 
 The folder keeps its name when you rename the alias. It also stays when you remove the alias. `alm show --home colima-power` prints the path.
+
+## dbstudio: one Drizzle Studio for every database in Docker
+
+[Drizzle Gateway](https://orm.drizzle.team/drizzle-studio/overview) is a self-hosted Drizzle Studio that can hold many database connections. This script runs it in Docker, serves it at `http://db.localhost`, and fills it in for you. It needs Docker and `curl`; `jq` runs inside the watcher container.
+
+```sh
+alm script examples/dbstudio/dbstudio.sh
+dbstudio            # start the gateway, the proxy and the watcher
+dbstudio open       # http://db.localhost (or http://localhost:4983)
+```
+
+It starts three containers, all with `--restart unless-stopped`:
+
+| Container | Does |
+| --- | --- |
+| `dbstudio-gateway` | Drizzle Gateway. Connections are kept in the `dbstudio-data` volume. |
+| `dbstudio-proxy` | Caddy on `127.0.0.1:80`, serving `db.localhost`. Browsers resolve every `*.localhost` name to your machine, so there's no `/etc/hosts` edit. |
+| `dbstudio-watch` | Watches Docker events and links database containers as they start. |
+
+**Linking a container** attaches it to the `dbstudio` network and adds one gateway connection per database inside it, named `container/database`. The user and password come from the container's own environment (`POSTGRES_*`, `MYSQL_*`, `MARIADB_*`, including `*_PASSWORD_FILE` secrets), so you never type them. Your Compose networks aren't touched, so `docker compose down` keeps working.
+
+```sh
+dbstudio dbs                      # database containers and their registered databases
+dbstudio join shop-db-1           # link a container now (and remember it), e.g. an image it doesn't recognise
+dbstudio join shop_default        # link every database on a network
+dbstudio join --all               # link every running database container
+dbstudio join shop-db-1           # again, to pick up databases created since
+dbstudio leave shop-db-1          # unlink and forget it
+dbstudio auto off                 # stop linking automatically; only joined names are linked
+dbstudio --host=studio.localhost  # serve on another *.localhost name
+```
+
+Databases running on your Mac rather than in Docker are reachable from the gateway as `host.docker.internal:<port>`; add those in the UI.
+
+The gateway API is left without a passcode so the watcher can register connections; it only listens on `127.0.0.1`. If you set a passcode in the UI, automatic registration stops.
 
 ## Writing your own
 
