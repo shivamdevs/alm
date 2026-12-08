@@ -1,16 +1,16 @@
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Permanent shell aliases you can list, disable and re-enable, with completions",
   "homepage": "https://github.com/shivamdevs/alm",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/shivamdevs/alm/releases/download/v0.2.0/alm_windows_amd64.zip",
-      "hash": "152f3aa573c747fdc916ab8a813b4d2ffce06e75306ffa895e22aaef8cfd5b11"
+      "url": "https://github.com/shivamdevs/alm/releases/download/v0.3.0/alm_windows_amd64.zip",
+      "hash": "9b39dda98941b2aef24c8028ac82d112e3a6f2657625e4bb635e308867430bbe"
     },
     "arm64": {
-      "url": "https://github.com/shivamdevs/alm/releases/download/v0.2.0/alm_windows_arm64.zip",
-      "hash": "901d9b113092cb2af747f032e444724de5c5922a7d5d3d590d13a4ab46b6827f"
+      "url": "https://github.com/shivamdevs/alm/releases/download/v0.3.0/alm_windows_arm64.zip",
+      "hash": "271bced62e190eb4c4c0da12366b0d2f3faf28a1fe405fe79a6a8aba4da06926"
     }
   },
   "bin": "alm.exe",
