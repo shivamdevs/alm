@@ -197,7 +197,15 @@ _alm() {
       _arguments -s \
         '(-a --all -d --disabled)'{-a,--all}'[show all aliases, including disabled]' \
         '(-a --all -d --disabled)'{-d,--disabled}'[show only disabled aliases]' \
-        '--names[print names only]' \
+        '(-f --filter)'{-f,--filter}'[filter: name=, type=, status=, command=, note=]:filter:(name= type=alias type=script type=linked status=enabled status=disabled command= note=)' \
+        '--format[format output: table, json or a Go template]:format:(table json)' \
+        '--no-trunc[do not truncate long commands and notes]' \
+        '-l[long format: status and last change]' \
+        '-t[sort by last change, newest first]' \
+        '-r[reverse the order]' \
+        '-h[human-readable times (3d ago)]' \
+        '-1[names only, one per line]' \
+        '(-q --quiet --names)'{-q,--quiet,--names}'[print names only]' \
         '--json[print JSON]' ;;
     (@set@)
       if (( CURRENT == 2 )); then
@@ -328,7 +336,7 @@ _alm_complete() {
     words="$(command alm __complete commands 2>/dev/null)"
   else
     case "$sub" in
-      @ls@) words="-a --all -d --disabled --names --json" ;;
+      @ls@) words="-a --all -d --disabled -l -t -r -h -1 -f --filter --format --no-trunc -q --quiet --names --json" ;;
       @set@)
         if [ "$COMP_CWORD" -eq 2 ]; then
           words="$(command alm __complete all 2>/dev/null)"
@@ -419,6 +427,15 @@ complete -c alm -n __fish_use_subcommand -a '(command alm __complete commands fi
 complete -c alm -n '__fish_seen_subcommand_from @ls@' -s a -l all -d 'show all aliases'
 complete -c alm -n '__fish_seen_subcommand_from @ls@' -s d -l disabled -d 'show only disabled aliases'
 complete -c alm -n '__fish_seen_subcommand_from @ls@' -l names -d 'print names only'
+complete -c alm -n '__fish_seen_subcommand_from @ls@' -s q -l quiet -d 'print names only'
+complete -c alm -n '__fish_seen_subcommand_from @ls@' -s f -l filter -x -a 'name= type=alias type=script type=linked status=enabled status=disabled command= note=' -d 'filter aliases'
+complete -c alm -n '__fish_seen_subcommand_from @ls@' -l format -x -a 'table json' -d 'table, json or a Go template'
+complete -c alm -n '__fish_seen_subcommand_from @ls@' -l no-trunc -d 'do not truncate'
+complete -c alm -n '__fish_seen_subcommand_from @ls@' -s l -d 'long format'
+complete -c alm -n '__fish_seen_subcommand_from @ls@' -s t -d 'sort by last change'
+complete -c alm -n '__fish_seen_subcommand_from @ls@' -s r -d 'reverse the order'
+complete -c alm -n '__fish_seen_subcommand_from @ls@' -s h -d 'human-readable times'
+complete -c alm -n '__fish_seen_subcommand_from @ls@' -s 1 -d 'names only'
 complete -c alm -n '__fish_seen_subcommand_from @ls@' -l json -d 'print JSON'
 complete -c alm -n '__fish_seen_subcommand_from @disable@' -a '(command alm __complete active fish)'
 complete -c alm -n '__fish_seen_subcommand_from @enable@' -a '(command alm __complete disabled fish)'
@@ -523,7 +540,7 @@ const psCompletion = `Register-ArgumentCompleter -Native -CommandName 'alm', 'al
   if ($idx -le 1) { $kind = 'commands' }
   else {
     switch -Regex ($sub) {
-      '^(@ls@)$' { $static = '-a', '--all', '-d', '--disabled', '--names', '--json' }
+      '^(@ls@)$' { $static = '-a', '--all', '-d', '--disabled', '-l', '-t', '-r', '-h', '-1', '-f', '--filter', '--format', '--no-trunc', '-q', '--quiet', '--names', '--json' }
       '^(@set@)$' { if ($idx -eq 2) { $kind = 'all' } }
       '^(@run@)$' { if ($idx -eq 2) { $kind = 'active' } else { $runArgs = $true } }
       '^(@edit@)$' { if ($idx -eq 2) { $kind = 'all' } }

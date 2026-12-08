@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 )
 
@@ -24,14 +25,16 @@ type command struct {
 	mutating bool
 	// passthrough commands hand their arguments on untouched (no -h handling).
 	passthrough bool
-	run         func(args []string) error
+	// ownsH commands use -h themselves (ls -h: human-readable); only --help shows help.
+	ownsH bool
+	run   func(args []string) error
 }
 
 var commands []*command
 
 func init() {
 	commands = []*command{
-		{name: "ls", aliases: []string{"list", "l"}, usage: "ls [-a|--all] [-d|--disabled] [--names] [--json]", summary: "list active aliases (-a: all, -d: disabled only)", run: cmdList},
+		{name: "ls", aliases: []string{"list", "l"}, usage: "ls [-altrh1] [-d] [-f|--filter key=value] [--format TEMPLATE|table|json] [--no-trunc] [-q|--names] [--json]", summary: "list aliases (-a all, -d disabled, -l long, -t by time, -r reverse, -h human times, -1 names)", ownsH: true, run: cmdList},
 		{name: "set", aliases: []string{"add", "a", "s", "i", "new"}, usage: "set [-m <note>] <name> <command...>", summary: "create or update an alias (also: set name='command')", mutating: true, run: cmdSet},
 		{name: "script", aliases: []string{"sh", "sc"}, usage: "script [-a <name>] [--link] [--shell <sh>] [-e] [-m <note>] <name|file> [file]", summary: "save a shell script as an alias (file, pipe, or paste)", mutating: true, run: cmdScript},
 		{name: "run", aliases: []string{"r", "x"}, usage: "run <name> [args...]", summary: "run an alias or script directly", passthrough: true, run: cmdRun},
@@ -95,7 +98,7 @@ func run(args []string) error {
 		if a == "--" || c.passthrough {
 			break
 		}
-		if a == "-h" || a == "--help" {
+		if (a == "-h" && !c.ownsH) || a == "--help" {
 			fmt.Printf("usage: alm %s\n\n  %s\n", c.usage, c.summary)
 			if len(c.aliases) > 0 {
 				fmt.Printf("\n  aliases: %s\n", strings.Join(c.aliases, ", "))
@@ -222,15 +225,22 @@ func has(flags map[string]string, keys ...string) bool {
 }
 
 func cmdList(args []string) error {
+	filterArgs, args := takeRepeated(args, "-f", "--filter")
+	formats, args := takeRepeated(args, "--format")
 	flags, pos := splitFlags(args, false)
 	if len(pos) > 0 {
-		return fmt.Errorf("ls takes no arguments (got %q)", pos[0])
+		return fmt.Errorf("ls takes no arguments (got %q); to search, use --filter name=%s", pos[0], pos[0])
+	}
+	filter, err := parseListFilter(filterArgs)
+	if err != nil {
+		return err
 	}
 	s, err := loadStore()
 	if err != nil {
 		return err
 	}
-	all := has(flags, "a", "all")
+	// A status filter decides enabled/disabled itself, so it implies -a.
+	all := has(flags, "a", "all") || len(filter["status"]) > 0
 	var items []Alias
 	switch {
 	case has(flags, "d", "disabled"):
@@ -240,12 +250,35 @@ func cmdList(args []string) error {
 	default:
 		items = s.Filter(isEnabled)
 	}
+	if len(filter) > 0 {
+		kept := items[:0:0]
+		for _, a := range items {
+			if filter.match(a) {
+				kept = append(kept, a)
+			}
+		}
+		if len(kept) == 0 && len(items) > 0 && !has(flags, "json", "names", "q", "quiet", "1") {
+			fmt.Fprintln(os.Stderr, dim("no aliases match the filter"))
+			return nil
+		}
+		items = kept
+	}
+	if len(formats) > 0 {
+		return printFormat(items, formats[len(formats)-1])
+	}
 	if has(flags, "json") {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(items)
 	}
-	if has(flags, "names") {
+	// -t: newest change first (like ls -t); -r: reverse whichever order.
+	if has(flags, "t") {
+		slices.SortStableFunc(items, func(a, b Alias) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
+	}
+	if has(flags, "r", "reverse") {
+		slices.Reverse(items)
+	}
+	if has(flags, "names", "q", "quiet", "1") {
 		for _, a := range items {
 			fmt.Println(a.Name)
 		}
@@ -259,32 +292,13 @@ func cmdList(args []string) error {
 		}
 		return nil
 	}
-	width := 0
-	for _, a := range items {
-		width = max(width, len(a.Name))
-	}
-	showStatus := all
-	for _, a := range items {
-		line := ""
-		if showStatus {
-			if a.Enabled {
-				line += green("●") + " "
-			} else {
-				line += dim("○") + " "
-			}
-		}
-		name := fmt.Sprintf("%-*s", width, a.Name)
-		cmdText := strings.ReplaceAll(describeAlias(a), "\n", " ⏎ ")
-		if a.Enabled {
-			line += cyan(name) + "  " + cmdText
-		} else {
-			line += dim(name + "  " + cmdText + "  (disabled)")
-		}
-		if a.Description != "" {
-			line += dim("  # " + a.Description)
-		}
-		fmt.Println(line)
-	}
+	long := has(flags, "l", "long")
+	printTable(items, tableOpts{
+		status: all || long || has(flags, "d", "disabled"),
+		long:   long,
+		human:  has(flags, "h", "human"),
+		trunc:  !has(flags, "no-trunc"),
+	})
 	if !all {
 		if n := len(s.Filter(isDisabled)); n > 0 {
 			fmt.Fprintln(os.Stderr, dim(fmt.Sprintf("+%d disabled (alm ls -a)", n)))

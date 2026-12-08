@@ -11,8 +11,9 @@ $ alm set brewup 'brew update && brew upgrade'
 $ brewup              # works immediately, and in every future shell
 $ alm disable brewup  # stop aliasing, but keep it saved
 $ alm ls -a
-● gs      git status
-○ brewup  brew update && brew upgrade  (disabled)
+ALIAS    TYPE    STATUS     COMMAND
+brewup   alias   disabled   brew update && brew upgrade
+gs       alias   enabled    git status
 ```
 
 It can also save **whole shell scripts** as aliases. You can run them from anywhere, and they get tab completion for their own subcommands and flags. See [Scripts](#scripts).
@@ -58,8 +59,8 @@ For packaged installs, completion files are also installed system-wide. You can 
 
 | Command | Short forms | What it does |
 | --- | --- | --- |
-| `alm ls` | `list`, `l` | list active aliases |
-| `alm ls -a` | | list all aliases, including disabled ones |
+| `alm ls` | `list`, `l` | list active aliases as a table: ALIAS, TYPE, COMMAND (or script path), NOTE |
+| `alm ls -a` | | list all aliases, including disabled ones (adds STATUS) |
 | `alm ls -d` | | list disabled aliases only |
 | `alm set <name> <command…>` | `add`, `a`, `s`, `i`, `new` | create or update an alias (`alm set ll='ls -la'` works too) |
 | `alm set -m "note" <name> <command…>` | | attach a note, shown in `ls` |
@@ -75,7 +76,34 @@ For packaged installs, completion files are also installed system-wide. You can 
 | `alm export <shell\|json>` | | print active aliases as shell code, or everything as JSON |
 | `alm path` | | show where the store lives |
 
-Other flags: `ls --names` and `ls --json` for scripting, and `import --force` / `import --disabled`.
+### Listing
+
+`alm ls` works like `docker ps` and takes the `ls` letters you already know. Combine them: `alm ls -ltrah`.
+
+| Flag | Does |
+| --- | --- |
+| `-a` / `-d` | all aliases / disabled only |
+| `-l` | long format: adds STATUS and UPDATED |
+| `-t` | sort by last change, newest first |
+| `-r` | reverse the order |
+| `-h` | human-readable times (`3d ago`) |
+| `-1`, `-q`, `--names` | names only |
+| `--no-trunc` | don't shorten long commands and notes |
+| `-f`, `--filter key=value` | `name=`, `type=alias\|script\|linked`, `status=enabled\|disabled`, `command=`, `note=` |
+| `--format` | `table`, `json`, or a Go template |
+| `--json` | the full stored records |
+
+Filters match substrings, or globs when the value has `*`, `?` or `[`, ignoring case. Repeat a key to match any of its values; different keys must all match. A status filter includes disabled aliases on its own.
+
+```sh
+alm ls -f type=script                        # just script aliases
+alm ls -f 'name=git*' -f note=deploy         # name starts with git AND note mentions deploy
+alm ls --format '{{.Name}}: {{.Command}}'    # fields: .Name .Type .Status .Command .Note .Path .Created .Updated
+alm ls --format 'table {{.Name}}\t{{.Updated}}'
+alm ls --format json | jq -r .Name
+```
+
+Other flags: `import --force` / `import --disabled`.
 
 ### Moving your existing aliases in
 
