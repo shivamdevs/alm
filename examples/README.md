@@ -6,6 +6,7 @@ Each example is a plain shell script you can save as an alias with `alm script`.
 | --- | --- |
 | [`colima/colima.sh`](colima/colima.sh) | Resize the [Colima](https://github.com/abiosoft/colima) VM's CPUs, memory and disk, with a saved base config you can reset to |
 | [`dbstudio/dbstudio.sh`](dbstudio/dbstudio.sh) | Run [Drizzle Gateway](https://orm.drizzle.team/drizzle-studio/overview) at `http://db.localhost` and add every Postgres/MySQL database in your Docker containers to it automatically |
+| [`code-review/code-review.sh`](code-review/code-review.sh) | A local AI pull-request reviewer with a web UI at `http://review.localhost:4985`: reads PRs with your own `gh` login and posts comment-only reviews that say an AI wrote them |
 
 ## Colima: resize the VM, then reset it
 
@@ -90,6 +91,23 @@ dbstudio --host=studio.localhost  # serve on another *.localhost name
 Databases running on your Mac rather than in Docker are reachable from the gateway as `host.docker.internal:<port>`; add those in the UI.
 
 The gateway API is left without a passcode so the watcher can register connections; it only listens on `127.0.0.1`. If you set a passcode in the UI, automatic registration stops.
+
+## code-review: an AI pull-request reviewer in one script
+
+A whole web app in one shell script: it embeds a Dockerfile, a small Python server and the page, and runs them in a container at `http://review.localhost:4985`. It needs Docker, a signed-in `gh`, and an Anthropic or OpenAI-compatible API key.
+
+```sh
+alm script examples/code-review/code-review.sh
+code-review key        # paste an Anthropic API key (typed hidden), or add one in the UI
+code-review            # build and start the container, then open the UI
+code-review down       # stop it; settings and past reviews are kept
+```
+
+Pick a PR from the lists (review requested, yours, involved) or paste a link, click **Review**, then untick or edit findings and click **Post**. It reads PRs through your own `gh` login, so it works where an org blocks third-party apps. Every posted review is a plain comment review whose first line says an AI agent wrote it; it never approves or requests changes.
+
+Settings, keys and past reviews live in `~/.config/alm/code-review` (the key file is readable only by you). The server only answers requests addressed to `review.localhost`, `localhost` or `127.0.0.1`.
+
+For workspaces, GitLab, local git, GitHub Apps and bundled reviews, see [corev](https://github.com/shivamdevs/corev), which grew out of this script.
 
 ## Writing your own
 
