@@ -71,5 +71,17 @@ Check 'completes nested script words' {
 alm rm svc | Out-Null
 Remove-Item -LiteralPath $svc -ErrorAction SilentlyContinue
 
+# A script alias can move the shell by writing a directory to $ALM_CD_FILE.
+$hop = Join-Path ([IO.Path]::GetTempPath()) ("alm-hop-{0}.sh" -f [guid]::NewGuid())
+[IO.File]::WriteAllText($hop, "#!/bin/sh`nprintf '%s' ""`$1"" > ""`$ALM_CD_FILE""`n")
+$dest = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("alm dest {0}" -f [guid]::NewGuid()))
+alm script hop $hop | Out-Null
+__alm_reload
+$here = Get-Location
+Check 'script alias can cd the shell' { hop $dest.FullName; (Get-Location).Path -eq $dest.FullName }
+Set-Location $here
+alm rm hop | Out-Null
+Remove-Item -LiteralPath $hop, $dest.FullName -Recurse -ErrorAction SilentlyContinue
+
 Remove-Item -LiteralPath $env:ALM_FILE -ErrorAction SilentlyContinue
 if ($failures.Count) { Write-Host "$($failures.Count) failure(s)"; exit 1 }

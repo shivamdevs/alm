@@ -27,6 +27,9 @@ svc='#!/bin/sh
 # alm:complete start: fast slow
 echo "svc:$*"'
 printf '%s\n' "$svc" > "$tmp/svc.sh"
+# A script that moves the calling shell (through $ALM_CD_FILE).
+printf '#!/bin/sh\nprintf "%%s" "$1" > "$ALM_CD_FILE"\n' > "$tmp/hop.sh"
+mkdir -p "$tmp/dest dir"
 
 # Shared by zsh and bash. SPECIFIC is replaced with shell-specific checks.
 posix='
@@ -45,6 +48,11 @@ posix='
   [ "$(eval svc start fast)" = "svc:start fast" ] || fail "script alias did not run"
   [ "$(alm run svc stop)" = "svc:stop" ] || fail "alm run did not run the script"
   [ "$(alm __complete script plain svc "" start | tr "\n" " ")" = "fast slow " ] || fail "engine: wrong candidates"
+  alm script hop < "TMP/hop.sh" >/dev/null || fail "hop not saved"
+  cd / && eval hop "\"TMP/dest dir\"" || fail "hop failed"
+  [ "$(pwd -P)" = "$(cd "TMP/dest dir" && pwd -P)" ] || fail "script alias did not cd the shell (in $PWD)"
+  cd / && eval svc stop >/dev/null && [ "$PWD" = / ] || fail "a script that writes nothing moved the shell"
+  alm rm hop >/dev/null
   SPECIFIC
   alm rm svc >/dev/null
   alias svc >/dev/null 2>&1 && fail "script alias still defined after rm"
@@ -87,6 +95,10 @@ if command -v fish >/dev/null; then
     complete -C 'svc st' | string match -q 'start*'; or fail 'no script completion'
     complete -C 'svc start ' | string match -q 'fast*'; or fail 'no nested script completion'
     complete -C 'alm run svc st' | string match -q 'start*'; or fail 'no alm run completion'
+    alm script hop < $tmp/hop.sh >/dev/null; or fail 'hop not saved'
+    cd /; hop '$tmp/dest dir'; or fail 'hop failed'
+    test (pwd -P) = (realpath '$tmp/dest dir'); or fail 'script function did not cd the shell'
+    cd /; svc stop >/dev/null; test \$PWD = /; or fail 'a script that writes nothing moved the shell'
     alm rm svc >/dev/null
     functions -q svc; and fail 'svc still defined after rm'
     echo PASS"

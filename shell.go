@@ -33,7 +33,11 @@ func renderAliases(shell string, aliases []Alias) string {
 		b.WriteString("$global:__almNames = @()\n")
 		for _, a := range aliases {
 			// Like a POSIX alias, extra arguments are appended to the command text.
-			b.WriteString("__alm_define " + psQuote(a.Name) + " " + psQuote(a.shellCommand()+" @args") + "\n")
+			body := a.shellCommand() + " @args"
+			if a.Script != nil {
+				body = "__alm_cdrun { " + body + " } @args"
+			}
+			b.WriteString("__alm_define " + psQuote(a.Name) + " " + psQuote(body) + "\n")
 		}
 		return b.String()
 	}
@@ -153,8 +157,15 @@ _alm_reload() {
   eval "$(command alm export zsh)"
 }
 alm() {
-  ALM_WRAPPED=1 command alm "$@"
-  local _rc=$?
+  # A script can cd this shell by writing a directory to $ALM_CD_FILE.
+  local _cd= _dir _rc
+  case "$1" in (@run@) _cd=$(command mktemp "${TMPDIR:-/tmp}/alm-cd.XXXXXX" 2>/dev/null) ;; esac
+  ALM_WRAPPED=1 ALM_CD_FILE=$_cd command alm "$@"
+  _rc=$?
+  if [[ -n $_cd ]]; then
+    _dir=$(<"$_cd"); command rm -f -- "$_cd"
+    [[ -n $_dir ]] && { builtin cd -- "$_dir" || _rc=1 }
+  fi
   case "$1" in
     (@mutating@) _alm_reload ;;
   esac
@@ -303,8 +314,15 @@ _alm_reload() {
   eval "$(command alm export bash)"
 }
 alm() {
-  ALM_WRAPPED=1 command alm "$@"
-  local _rc=$?
+  # A script can cd this shell by writing a directory to $ALM_CD_FILE.
+  local _cd= _dir _rc
+  case "$1" in @run@) _cd=$(command mktemp "${TMPDIR:-/tmp}/alm-cd.XXXXXX" 2>/dev/null) ;; esac
+  ALM_WRAPPED=1 ALM_CD_FILE=$_cd command alm "$@"
+  _rc=$?
+  if [ -n "$_cd" ]; then
+    _dir=$(cat -- "$_cd" 2>/dev/null); command rm -f -- "$_cd"
+    if [ -n "$_dir" ]; then builtin cd -- "$_dir" || _rc=1; fi
+  fi
   case "$1" in
     @mutating@) _alm_reload ;;
   esac
@@ -383,8 +401,20 @@ function _alm_reload
 end
 function alm
   set -lx ALM_WRAPPED 1
+  # A script can cd this shell by writing a directory to $ALM_CD_FILE.
+  set -lx ALM_CD_FILE ''
+  if contains -- "$argv[1]" @run@
+    set ALM_CD_FILE (command mktemp 2>/dev/null)
+  end
   command alm $argv
   set -l rc $status
+  if test -n "$ALM_CD_FILE"
+    set -l dir (string collect < $ALM_CD_FILE)
+    command rm -f -- $ALM_CD_FILE
+    if test -n "$dir"
+      builtin cd -- $dir; or set rc 1
+    end
+  end
   if contains -- "$argv[1]" @mutating@
     _alm_reload
   end
@@ -452,6 +482,19 @@ complete -c alm -n '__fish_seen_subcommand_from import' -s f -l force -d 'overwr
 // has the same name, it is repointed at an alm function and its original
 // target is remembered so __alm_reload can restore it later.
 const psDefineHelper = `if (-not $global:__almShadowed) { $global:__almShadowed = @{} }
+# Runs a script alias; the script can cd this shell by writing a directory to $env:ALM_CD_FILE.
+function global:__alm_cdrun {
+  param([scriptblock]$Run)
+  $f = [IO.Path]::GetTempFileName()
+  $prev = $env:ALM_CD_FILE
+  $env:ALM_CD_FILE = $f
+  try { & $Run @args } finally {
+    $env:ALM_CD_FILE = $prev
+    $d = [IO.File]::ReadAllText($f).Trim()
+    Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+    if ($d) { Set-Location -LiteralPath $d }
+  }
+}
 function global:__alm_define([string]$Name, [string]$Body) {
   try {
     $sb = [ScriptBlock]::Create($Body)

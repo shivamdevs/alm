@@ -109,4 +109,25 @@ expect "auto values" "on off" "$(c dbstudio '' auto)"
 expect "dbstudio --help" "dbstudio — Drizzle Gateway (multi-database Drizzle Studio) at http://db.localhost" "$(alm run dbstudio --help | head -n 1)"
 expect "join needs a name" "dbstudio: usage: dbstudio join <container|network…> | --all" "$(alm run dbstudio join 2>&1)"
 
+# --- ff: find by part of a name, then cd / print the path -----------------
+mkdir -p "$tmp/tree"
+tree=$(cd "$tmp/tree" && pwd -P) # ff prints real paths (macOS's $TMPDIR is a symlink)
+deep="$tree/aaaa/vvvv/oooo/cccc/dddd"
+mkdir -p "$deep" "$tmp/tree/other/bbb" "$tmp/tree/proj/node_modules/x"
+touch "$deep/bbb.zip" "$tmp/tree/other/bbbx.txt" "$tmp/tree/proj/node_modules/x/bbb.zip"
+alm script "$root/examples/ff/ff.sh" >/dev/null
+ff() { alm run ff "$@" --in "$tmp/tree" 2>&1; }
+names() { sed "s|$tree/||"; }
+expect "ff commands" "cd path open edit ls" "$(c ff '')"
+expect "ff ranks the exact name first" "other/bbb/ other/bbbx.txt aaaa/vvvv/oooo/cccc/dddd/bbb.zip" "$(ff bbb | names | tr '\n' ' ' | sed 's/ $//')"
+expect "ff skips node_modules" "$deep/bbb.zip" "$(ff path bbb.zip)"
+expect "ff --all searches node_modules" "2" "$(ff -a bbb.zip | wc -l | tr -d ' ')"
+expect "ff narrows by path words" "$deep/bbb.zip" "$(ff path ddd bbb)"
+expect "ff globs" "dddd/bbb.zip" "$(ff '*.zip' | sed 's|.*/oooo/cccc/||')"
+expect "ff -d" "other/bbb/" "$(ff -d bbb | names)"
+: > "$tmp/cdfile"
+ALM_CD_FILE="$tmp/cdfile" alm run ff cd --in "$tmp/tree" ccc bbb.zip 2>/dev/null
+expect "ff cd writes the folder to \$ALM_CD_FILE" "$deep" "$(cat "$tmp/cdfile")"
+expect "ff with several matches and no terminal" "ff: 3 matches; add a word to narrow it down, or use --first" "$(ff path bbb </dev/null)"
+
 exit $fail

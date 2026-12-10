@@ -6,6 +6,7 @@ Each example is a plain shell script you can save as an alias with `alm script`.
 | --- | --- |
 | [`colima/colima.sh`](colima/colima.sh) | Resize the [Colima](https://github.com/abiosoft/colima) VM's CPUs, memory and disk, with a saved base config you can reset to |
 | [`dbstudio/dbstudio.sh`](dbstudio/dbstudio.sh) | Run [Drizzle Gateway](https://orm.drizzle.team/drizzle-studio/overview) at `http://db.localhost` and add every Postgres/MySQL database in your Docker containers to it automatically |
+| [`ff/ff.sh`](ff/ff.sh) | Find a file or folder by part of its name, then `cd` to it, print its full path, or open it |
 | [`code-review/code-review.sh`](code-review/code-review.sh) | A local AI pull-request reviewer with a web UI at `http://review.localhost:4985`: reads PRs with your own `gh` login and posts comment-only reviews that say an AI wrote them |
 
 ## Colima: resize the VM, then reset it
@@ -109,6 +110,30 @@ Settings, keys and past reviews live in `~/.config/alm/code-review` (the key fil
 
 For workspaces, GitLab, local git, GitHub Apps and bundled reviews, see [corev](https://github.com/shivamdevs/corev), which grew out of this script.
 
+## ff: find a file or folder, then go to it
+
+For when you know a file is called something like `bbb.zip` but not that it lives in `~/aaaaaaaa/vvvvvvvvvv/ooooooo/aaaa/bbbbbbbb/cccccccc/ddddddd/`:
+
+```sh
+alm script examples/ff/ff.sh
+alm set cdf "alm run ff cd"     # optional: cdf bbb.zip
+```
+
+```sh
+ff bbb.zip              # list matches, best first (exact name, then prefix, then shorter paths)
+ff cd bbb.zip           # cd to the file's folder (or into a folder)
+ff path bbb.zip         # print the full path; -c also copies it
+ff open bbb.zip         # open it; -r shows it in Finder instead
+ff edit notes.md        # open it in $VISUAL / $EDITOR
+ff cd ddd bbb           # several words: the last matches the name, the others anywhere in the path
+ff -d cccc              # folders only (-f: files only)
+ff '*.zip' --in ~/Downloads
+```
+
+With several matches it asks which one, with [fzf](https://github.com/junegunn/fzf) when it is installed and a numbered menu otherwise; `--first` takes the best match. On macOS it asks Spotlight first, which is instant, and falls back to `find` for anything Spotlight doesn't index, such as hidden folders. It skips `node_modules`, `.git`, `Library` and caches unless you pass `--all`.
+
+`ff cd` moves your shell, which a script normally can't do. It writes the folder to `$ALM_CD_FILE`, and alm's shell integration changes directory once the script exits (see below). `cd "$(ff path bbb.zip)"` works anywhere.
+
 ## Writing your own
 
 Any script works, with or without a `#!` line. Without one, alm runs it with bash (or sh). alm passes these variables to the script:
@@ -119,6 +144,7 @@ Any script works, with or without a `#!` line. Without one, alm runs it with bas
 | `ALM_SCRIPT_ID` | the script's stable id (its first name) |
 | `ALM_ALIAS` | the name it was invoked as |
 | `ALM_CALLER_PWD` | where you ran it from (only with `# alm:cwd: home`) |
+| `ALM_CD_FILE` | a file to write a directory into: your shell `cd`s there when the script exits. Set when the script runs through alm's shell integration (zsh, bash, fish, PowerShell); empty otherwise |
 
 Scripts normally run in your current directory, so relative paths you pass, like `deploy ./build`, mean what you expect. To have a script start inside its own folder, so it can read `./config` directly, add this line:
 
