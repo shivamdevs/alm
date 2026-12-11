@@ -48,6 +48,7 @@ func init() {
 		{name: "init", usage: "init <zsh|bash|fish|powershell>", summary: "print shell integration (add to your shell rc)", run: cmdInit},
 		{name: "export", usage: "export <zsh|bash|fish|powershell|json>", summary: "print active aliases as shell code or JSON", run: cmdExport},
 		{name: "completion", usage: "completion <zsh|bash|fish|powershell>", summary: "print only the completion script", run: cmdCompletion},
+		{name: "mcp", usage: "mcp [--read-only] [--no-run]", summary: "serve your aliases to AI clients over MCP (claude mcp add alm -- alm mcp)", run: cmdMCP},
 		{name: "path", usage: "path", summary: "print the location of the alias store", run: cmdPath},
 		{name: "help", aliases: []string{"h"}, usage: "help", summary: "show this help", run: func([]string) error { printHelp(os.Stdout); return nil }},
 		{name: "version", usage: "version", summary: "print version", run: func([]string) error { fmt.Println("alm", getVersion()); return nil }},

@@ -141,6 +141,32 @@ Scripts complete their own arguments in zsh, bash, fish and PowerShell (PowerShe
 
 See [examples/](examples/) for full walkthroughs (resizing the Colima VM, a Drizzle Studio that registers every database in Docker, `ff`, which finds a file by part of its name and `cd`s to it, and `serve`, which runs any project in the background on its own port) and the completion syntax.
 
+## Use it from AI tools (MCP)
+
+`alm mcp` serves your aliases and scripts over the [Model Context Protocol](https://modelcontextprotocol.io), so Claude Code, Claude Desktop, Cursor and other MCP clients can see what you've built and use it instead of reinventing it.
+
+```sh
+claude mcp add --scope user alm -- alm mcp      # Claude Code, every project
+```
+
+For clients configured with JSON (Claude Desktop's `claude_desktop_config.json`, Cursor's `mcp.json`, …):
+
+```json
+{ "mcpServers": { "alm": { "command": "alm", "args": ["mcp"] } } }
+```
+
+| Tool | What it does |
+| --- | --- |
+| `alm_list` | list aliases and scripts with their notes (same filters as `alm ls -f`) |
+| `alm_show` | an alias's command, or a script's source, data folder and the subcommands it completes |
+| `alm_run` | run an alias or script with arguments in a given folder; returns exit code and output |
+| `alm_set`, `alm_script` | create or update an alias, or save a script |
+| `alm_enable`, `alm_disable`, `alm_rename`, `alm_remove` | manage them |
+
+`alm_run` has no terminal, so prompts fail fast instead of hanging, and it stops the whole process tree after a timeout (120 s by default). Your client asks before each tool call as usual. To limit what an AI can do, add a flag: `alm mcp --read-only` offers only `alm_list` and `alm_show`; `alm mcp --no-run` offers everything except `alm_run`.
+
+Changes an AI makes show up in your open shells the next time you run any `alm` command there, or in a new shell.
+
 ## Where data lives
 
 | | Path |

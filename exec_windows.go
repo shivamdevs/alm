@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strconv"
 )
 
 // execArgv runs argv attached to this console and exits with its status.
@@ -23,4 +24,16 @@ func execArgv(argv, env []string) error {
 	}
 	os.Exit(0)
 	return nil
+}
+
+// detach is a no-op on Windows: the child has no console input anyway.
+func detach(cmd *exec.Cmd) {}
+
+// killTree stops cmd and its children (taskkill /T).
+func killTree(cmd *exec.Cmd) {
+	if cmd.Process == nil {
+		return
+	}
+	exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid)).Run()
+	cmd.Process.Kill()
 }
